@@ -1,0 +1,12 @@
+build/
+*.apk
+*.aab
+*.apks
+*.jks
+*.keystore
+*password*
+__pycache__/
+
+# materiale personale per la pubblicazione sul Play Store
+play_store/
+*.idsig
