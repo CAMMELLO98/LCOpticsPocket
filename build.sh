@@ -15,8 +15,8 @@ KS="$DEV/lcopticspocket.jks"
 PW="$DEV/lcopticspocket_password.txt"
 ALIAS=lcopticspocket
 cd "$QUI"; B="build/apk"
-VERSIONE=1.0
-CODICE=2                                     # ad ogni nuovo caricamento sul Play Store: +1
+VERSIONE=1.1
+CODICE=3                                     # ad ogni nuovo caricamento sul Play Store: +1
 
 E="C:/Anaconda/envs/Analisi-immagini_nuovo"
 PY="$E/python.exe"

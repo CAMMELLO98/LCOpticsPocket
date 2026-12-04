@@ -12,9 +12,11 @@ I wanted something I could open in the lab without a laptop, to check quickly wh
 
 **Droplet**: a nematic droplet in an isotropic liquid, in radial, pre-radial, bipolar or escaped radial configuration. Diameter, axis, stage rotation and crossed/parallel polarizers can be changed, and the image is recomputed in a background thread.
 
-Materials: 5CB, E7, MBBA, ZLI-1132 and a low-Δn mixture. Above the clearing point the material turns isotropic and the birefringence disappears. The material values are indicative.
+Materials: 5CB, E7, MBBA, ZLI-1132 and a low-Δn mixture, from −20 to 150 °C. Above the clearing point the material turns isotropic and the birefringence disappears. The preset values are indicative.
 
-The interface is in Italian. The app needs no permissions, collects no data and works offline ([privacy policy](https://cammello98.github.io/LCOpticsPocket/privacy.html)).
+**Your own materials**: "＋ New material…" in the list (or ✎ to start from the current one) lets you enter n_o and n_e at the wavelength and temperature where they were measured, the clearing point and, optionally, the Cauchy coefficients and the Haller exponent. They are saved on the phone and can be exported and imported as JSON from the ⋮ menu, in the same format as LC Optics Studio for Windows.
+
+The interface is in English and Italian (it follows the phone language, and can be switched from the ⋮ menu). The app needs no permissions, collects no data and works offline ([privacy policy](https://cammello98.github.io/LCOpticsPocket/privacy.html)).
 
 ## How it works
 
@@ -24,7 +26,7 @@ Everything is in [`Fisica.java`](src/com/cammello98/lcopticspocket/Fisica.java),
 - Jones matrix propagation through a stack of birefringent layers (one per director orientation along the light path);
 - CIE 1931 colour matching functions (Wyman–Sloan–Shirley fit) to turn each transmitted spectrum into an sRGB colour.
 
-To be sure the port is right, [`test/Verifica.java`](test/Verifica.java) and [`test/verifica.py`](test/verifica.py) compute the same cases with this code and with the Python package of LC Optics Studio: indices, retardation, wedge colours, a TN cell and the four droplet configurations come out identical.
+To be sure the port is right, [`test/Verifica.java`](test/Verifica.java) and [`test/verifica.py`](test/verifica.py) compute the same cases with this code and with the Python package of LC Optics Studio: indices, retardation, wedge colours, a TN cell, a custom material with its own reference wavelength, temperature and Haller exponent, and the four droplet configurations come out identical.
 
 ## Download
 

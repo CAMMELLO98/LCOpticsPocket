@@ -12,31 +12,53 @@ public final class Fisica {
 
     // ------------------------------------------------------------------ materiali
 
+    /**
+     * Materiale: n_o e n_e alla lunghezza d'onda lamRefUm e alla temperatura tRefC (589 nm e 25 C per quelli
+     * predefiniti), temperatura di transizione tni, coefficienti di Cauchy bo, be (um^2), esponente di Haller beta.
+     */
     public static final class Materiale {
         public final String nome;
-        public final double no, ne, tni, bo, be;
+        public final double no, ne, tni, bo, be, lamRefUm, tRefC, beta;
 
         Materiale(String nome, double no, double ne, double tni, double bo, double be) {
+            this(nome, no, ne, tni, bo, be, LAMBDA_REF_UM, T_REF_C, BETA);
+        }
+
+        public Materiale(String nome, double no, double ne, double tni, double bo, double be,
+                         double lamRefUm, double tRefC, double beta) {
             this.nome = nome; this.no = no; this.ne = ne; this.tni = tni; this.bo = bo; this.be = be;
+            this.lamRefUm = lamRefUm; this.tRefC = tRefC; this.beta = beta;
         }
 
         double ordine(double tc) {
             double t = tc + 273.15, c = tni + 273.15;
-            return t < c ? Math.pow(1 - t / c, BETA) : 0.0;
+            return t < c ? Math.pow(1 - t / c, beta) : 0.0;
         }
 
         /** {n_o, n_e} alla lunghezza d'onda (um) e temperatura (C). */
         public double[] indici(double lamUm, double tc) {
-            double d = 1 / (lamUm * lamUm) - 1 / (LAMBDA_REF_UM * LAMBDA_REF_UM);
+            double d = 1 / (lamUm * lamUm) - 1 / (lamRefUm * lamRefUm);
             double noR = no + bo * d, neR = ne + be * d;
             double media = (neR + 2 * noR) / 3;
-            double ref = ordine(T_REF_C);
+            double ref = ordine(tRefC);
             double scala = ref > 0 ? ordine(tc) / ref : (tc < tni ? 1 : 0);
             double dn = (neR - noR) * scala;
             return new double[]{media - dn / 3, media + 2 * dn / 3};
         }
 
         public boolean nematico(double tc) { return tc < tni; }
+
+        /** null se i valori hanno senso, altrimenti l'indice del messaggio di errore in PROBLEMI. */
+        public Integer problema() {
+            if (nome == null || nome.trim().isEmpty()) return 0;
+            if (!(no > 1 && no < 3 && ne > 1 && ne < 3)) return 1;
+            if (!(lamRefUm >= 0.3 && lamRefUm <= 2.0)) return 2;
+            if (tRefC <= -273) return 3;
+            if (tRefC >= tni) return 4;
+            if (!(beta >= 0.05 && beta <= 1)) return 5;
+            if (!(bo >= -0.05 && bo <= 0.1 && be >= -0.05 && be <= 0.1)) return 6;
+            return null;
+        }
     }
 
     public static final Materiale[] MATERIALI = {

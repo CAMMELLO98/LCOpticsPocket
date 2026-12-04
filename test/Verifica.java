@@ -21,6 +21,15 @@ public class Verifica {
         s = new StringBuilder("tn");
         for (int x : Fisica.cuneo(t, e7, 40, 2, 10, 5)) s.append(' ').append(rgb(x));
         System.out.println(s);
+        // materiale personalizzato con riferimento a 633 nm e 20 C, beta e Cauchy propri
+        Fisica.Materiale u = new Fisica.Materiale("Mio", 1.502, 1.781, 104.0, 0.0071, 0.0152, 0.633, 20.0, 0.24);
+        for (double tt : new double[]{-10, 20, 60, 103}) {
+            double[] n = u.indici(0.48, tt);
+            System.out.printf(java.util.Locale.ROOT, "mio%.0f %.8f %.8f%n", tt, n[0], n[1]);
+        }
+        s = new StringBuilder("miocuneo");
+        for (int x : Fisica.cuneo(c, u, 70, 0.5, 8, 6)) s.append(' ').append(rgb(x));
+        System.out.println(s);
         for (int k = 0; k < 4; k++) {
             Fisica.Goccia g = new Fisica.Goccia();
             g.configurazione = k; g.diametroUm = 9; g.assaDeg = 30; g.rotazioneDeg = 10;
