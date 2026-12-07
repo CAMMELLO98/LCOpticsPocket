@@ -16,7 +16,7 @@ public final class Fisica {
      * Materiale: n_o e n_e alla lunghezza d'onda lamRefUm e alla temperatura tRefC (589 nm e 25 C per quelli
      * predefiniti), temperatura di transizione tni, coefficienti di Cauchy bo, be (um^2), esponente di Haller beta.
      */
-    public static final class Materiale {
+    public static class Materiale {
         public final String nome;
         public final double no, ne, tni, bo, be, lamRefUm, tRefC, beta;
 
@@ -68,6 +68,125 @@ public final class Fisica {
         new Materiale("ZLI-1132", 1.493, 1.633, 72.0, 0.0060, 0.0090),
         new Materiale("MLC-6608 (basso Δn)", 1.476, 1.558, 90.0, 0.0050, 0.0070),
     };
+
+    // ------------------------------------------------------------------ materiali solidi
+
+    /** Formule per gli indici dei solidi. */
+    static final int SELLMEIER = 0, CAUCHY = 1;
+
+    /**
+     * Cristallo uniassico (o lamina che si comporta come tale): gli indici non dipendono dalla temperatura.
+     * SELLMEIER: n^2 = A + sum B_i l^2/(l^2 - C_i) + D/(l^2 - E), coefficienti {A, D, E, B1, C1, B2, C2, ...}
+     * con l in um. CAUCHY: n = n(lamRef) + B (1/l^2 - 1/lamRef^2), come i cristalli liquidi.
+     * Il segno della birifrangenza è quello di n_e - n_o: positivo (quarzo) o negativo (calcite).
+     */
+    public static final class Solido extends Materiale {
+        public final String nomeEn;
+        public final double spessoreTipicoUm;
+        final int formula;
+        final double[] co, ce;
+
+        Solido(String nome, String nomeEn, double spessoreTipicoUm, double[] co, double[] ce) {
+            super(nome, sellmeier(co, LAMBDA_REF_UM), sellmeier(ce, LAMBDA_REF_UM), 1e9, 0, 0);
+            this.nomeEn = nomeEn; this.spessoreTipicoUm = spessoreTipicoUm;
+            formula = SELLMEIER; this.co = co; this.ce = ce;
+        }
+
+        /** Solido con indici a lamRefUm e dispersione di Cauchy (anche quelli aggiunti dall'utente). */
+        public Solido(String nome, String nomeEn, double spessoreTipicoUm, double no, double ne, double bo, double be,
+                      double lamRefUm) {
+            super(nome, no, ne, 1e9, bo, be, lamRefUm, T_REF_C, BETA);
+            this.nomeEn = nomeEn; this.spessoreTipicoUm = spessoreTipicoUm;
+            formula = CAUCHY; co = null; ce = null;
+        }
+
+        @Override
+        public double[] indici(double lamUm, double tc) {
+            if (formula == SELLMEIER) return new double[]{sellmeier(co, lamUm), sellmeier(ce, lamUm)};
+            double d = 1 / (lamUm * lamUm) - 1 / (lamRefUm * lamRefUm);
+            return new double[]{no + bo * d, ne + be * d};
+        }
+
+        @Override
+        public boolean nematico(double tc) { return true; }
+
+        /** null se i valori hanno senso, altrimenti l'indice del messaggio di errore (stessi di Materiale). */
+        @Override
+        public Integer problema() {
+            if (nome == null || nome.trim().isEmpty()) return 0;
+            if (!(no > 1 && no < 4 && ne > 1 && ne < 4)) return 1;
+            if (!(lamRefUm >= 0.3 && lamRefUm <= 2.0)) return 2;
+            if (!(bo >= -0.05 && bo <= 0.1 && be >= -0.05 && be <= 0.1)) return 6;
+            return null;
+        }
+    }
+
+    static double sellmeier(double[] k, double lamUm) {
+        double l2 = lamUm * lamUm, n2 = k[0];
+        if (k[1] != 0) n2 += k[1] / (l2 - k[2]);
+        for (int i = 3; i + 1 < k.length; i += 2) n2 += k[i] * l2 / (l2 - k[i + 1]);
+        return Math.sqrt(n2);
+    }
+
+    private static double[] cauchy(double no, double ne, double bo, double be) { return new double[]{no, ne, bo, be}; }
+
+    private static Solido solidoCauchy(String it, String en, double spessore, double[] c) {
+        return new Solido(it, en, spessore, c[0], c[1], c[2], c[3], LAMBDA_REF_UM);
+    }
+
+    /**
+     * Solidi predefiniti, a temperatura ambiente. Formule di Sellmeier: quarzo e calcite (Ghosh 1999), zaffiro
+     * (Malitson e Dodge 1972), MgF2 (Dodge 1984), LiNbO3 congruente (Zelmon 1997), KDP (Zernike 1964), rutilo
+     * (DeVore 1951). Gli altri sono valori tipici a 589 nm con una dispersione di Cauchy stimata; per miche,
+     * gesso e film polimerici è la birifrangenza nel piano della lamina, molto variabile da campione a campione.
+     */
+    public static final Solido[] SOLIDI = {
+        new Solido("Quarzo", "Quartz", 30,
+                new double[]{1.28604141, 0, 0, 1.07044083, 1.00585997e-2, 1.10202242, 100},
+                new double[]{1.28851804, 0, 0, 1.09509924, 1.02101864e-2, 1.15662475, 100}),
+        new Solido("Calcite", "Calcite", 30,
+                new double[]{1.73358749, 0, 0, 0.96464345, 1.94325203e-2, 1.82831454, 120},
+                new double[]{1.35859695, 0, 0, 0.82427830, 1.06689543e-2, 0.14429128, 120}),
+        new Solido("Zaffiro (corindone)", "Sapphire (corundum)", 30,
+                new double[]{1, 0, 0, 1.4313493, 0.0726631 * 0.0726631, 0.65054713, 0.1193242 * 0.1193242,
+                        5.3414021, 18.028251 * 18.028251},
+                new double[]{1, 0, 0, 1.5039759, 0.0740288 * 0.0740288, 0.55069141, 0.1216529 * 0.1216529,
+                        6.5927379, 20.072248 * 20.072248}),
+        new Solido("Fluoruro di magnesio (MgF₂)", "Magnesium fluoride (MgF₂)", 30,
+                new double[]{1, 0, 0, 0.48755108, 0.04338408 * 0.04338408, 0.39875031, 0.09461442 * 0.09461442,
+                        2.3120353, 23.793604 * 23.793604},
+                new double[]{1, 0, 0, 0.41344023, 0.03684262 * 0.03684262, 0.50497499, 0.09076162 * 0.09076162,
+                        2.4904862, 23.771995 * 23.771995}),
+        new Solido("Niobato di litio (LiNbO₃)", "Lithium niobate (LiNbO₃)", 30,
+                new double[]{1, 0, 0, 2.6734, 0.01764, 1.2290, 0.05914, 12.614, 474.6},
+                new double[]{1, 0, 0, 2.9804, 0.02047, 0.5981, 0.0666, 8.9543, 416.08}),
+        new Solido("KDP (KH₂PO₄)", "KDP (KH₂PO₄)", 30,
+                new double[]{2.259276, 0.01008956, 0.0129426, 13.00522, 400},
+                new double[]{2.132668, 0.008637494, 0.0122810, 3.2279924, 400}),
+        new Solido("Rutilo (TiO₂)", "Rutile (TiO₂)", 30,
+                new double[]{5.913, 0.2441, 0.0803},
+                new double[]{7.197, 0.3322, 0.0843}),
+        solidoCauchy("Ghiaccio", "Ice", 30, cauchy(1.3090, 1.3104, 0.0030, 0.0030)),
+        solidoCauchy("Apatite", "Apatite", 30, cauchy(1.6340, 1.6310, 0.0080, 0.0080)),
+        solidoCauchy("Zircone", "Zircon", 30, cauchy(1.9250, 1.9840, 0.0120, 0.0125)),
+        solidoCauchy("Tormalina", "Tourmaline", 30, cauchy(1.6400, 1.6200, 0.0080, 0.0078)),
+        solidoCauchy("Mica muscovite (lamina di sfaldatura)", "Muscovite mica (cleavage sheet)", 30,
+                cauchy(1.5940, 1.5985, 0.0080, 0.0081)),
+        solidoCauchy("Gesso / selenite (lamina di sfaldatura)", "Gypsum / selenite (cleavage sheet)", 30,
+                cauchy(1.5205, 1.5296, 0.0060, 0.0061)),
+        solidoCauchy("Film di PET stirato (indicativo)", "Stretched PET film (indicative)", 50,
+                cauchy(1.6400, 1.6700, 0.0120, 0.0140)),
+        solidoCauchy("Cellofan (indicativo)", "Cellophane (indicative)", 25,
+                cauchy(1.5000, 1.5080, 0.0060, 0.0062)),
+        solidoCauchy("Nastro adesivo, BOPP (indicativo)", "Adhesive tape, BOPP (indicative)", 30,
+                cauchy(1.4950, 1.5040, 0.0050, 0.0052)),
+    };
+
+    /** Indice straordinario efficace con l'asse ottico inclinato di inclDeg fuori dal piano del campione. */
+    public static double neEfficace(double no, double ne, double inclDeg) {
+        double s = Math.sin(Math.toRadians(90 - inclDeg)), s2 = s * s;
+        return no * ne / Math.sqrt(ne * ne * (1 - s2) + no * no * s2);
+    }
 
     // ------------------------------------------------------------------ colore
 
@@ -215,6 +334,86 @@ public final class Fisica {
         }
     }
 
+    /** Larghezza (nm) oltre la quale uno spettro conta come largo per la scelta automatica di lambda. */
+    public static final double LARGHEZZA_SPETTRO_LARGO = 60;
+
+    /**
+     * Lunghezza d'onda a cui calcolare indici, ritardo, ordine e T, scelta in base alla luce che arriva al campione
+     * (sorgente dopo il filtro). Restituisce {lambda in nm, 0 se è il riferimento 550 nm, 1 se viene dalla sorgente}.
+     * Spettro largo (il 90% centrale della luce occupa più di 60 nm) che contiene 550 nm: 550 nm, il riferimento
+     * di solito usato per la birifrangenza. Altrimenti (LED colorati, sodio, filtro stretto o che esclude 550 nm):
+     * la lunghezza d'onda centrale della luce, cioè la media pesata con l'emissione.
+     */
+    public static double[] lambdaAutomatica(Sorgente s) {
+        int n = 601;
+        double[] e = new double[n];
+        double tot = 0, mom = 0;
+        for (int k = 0; k < n; k++) {
+            double l = 400 + 0.5 * k;
+            e[k] = s.emissione(l);
+            tot += e[k]; mom += e[k] * l;
+        }
+        if (!(tot > 1e-12)) return new double[]{550, 0};
+        double cum = 0, l5 = 400, l95 = 700;
+        boolean trovato5 = false;
+        for (int k = 0; k < n; k++) {
+            cum += e[k];
+            if (!trovato5 && cum >= 0.05 * tot) { l5 = 400 + 0.5 * k; trovato5 = true; }
+            if (cum >= 0.95 * tot) { l95 = 400 + 0.5 * k; break; }
+        }
+        if (l95 - l5 > LARGHEZZA_SPETTRO_LARGO && l5 <= 550 && 550 <= l95) return new double[]{550, 0};
+        return new double[]{Math.round(mom / tot * 10) / 10.0, 1};
+    }
+
+    // ------------------------------------------------------------------ lamine compensatrici
+
+    /** Tipi di lamina: l'ordine corrisponde ai nomi nell'interfaccia. */
+    public static final int NESSUNA = 0, LAMINA_LAMBDA = 1, LAMINA_QUARTO = 2, CUNEO_QUARZO = 3;
+    public static final double RITARDO_LAMBDA_NM = 550, RITARDO_QUARTO_NM = 137.5;
+
+    /**
+     * Lamina compensatrice inserita tra il campione e l'analizzatore, come nella fessura del tubo del microscopio.
+     * Il ritardo è dato a 550 nm e segue la dispersione della birifrangenza del quarzo; l'asse lento è ad
+     * angoloDeg dal polarizzatore (di solito 45°).
+     */
+    public static final class Compensatore {
+        public int tipo = NESSUNA;
+        public double ritardoCuneoNm = 550, angoloDeg = 45;
+
+        public double ritardoNm() {
+            switch (tipo) {
+                case LAMINA_LAMBDA: return RITARDO_LAMBDA_NM;
+                case LAMINA_QUARTO: return RITARDO_QUARTO_NM;
+                case CUNEO_QUARZO: return ritardoCuneoNm;
+                default: return 0;
+            }
+        }
+
+        /** Ritardo (nm) alla lunghezza d'onda lamUm. */
+        public double ritardoNm(double lamUm) {
+            return ritardoNm() * dnQuarzo(lamUm) / dnQuarzo(0.55);
+        }
+
+        /** Sfasamento (radianti) per ogni lunghezza d'onda, null se non c'è lamina. */
+        double[] fasi(double[] lamUm) {
+            if (tipo == NESSUNA) return null;
+            double[] f = new double[lamUm.length];
+            for (int l = 0; l < f.length; l++) f[l] = 2 * Math.PI * ritardoNm(lamUm[l]) / 1000 / lamUm[l];
+            return f;
+        }
+
+        public Compensatore copia() {
+            Compensatore c = new Compensatore();
+            c.tipo = tipo; c.ritardoCuneoNm = ritardoCuneoNm; c.angoloDeg = angoloDeg;
+            return c;
+        }
+    }
+
+    static double dnQuarzo(double lamUm) {
+        double[] n = SOLIDI[0].indici(lamUm, 25);
+        return n[1] - n[0];
+    }
+
     /** Legge di Planck (unità relative), lunghezza d'onda in nm. */
     static double planck(double lNm, double tK) {
         double l = lNm * 1e-3;     // um
@@ -243,7 +442,18 @@ public final class Fisica {
      */
     static void trasmetti(int strati, double[] cosPhi, double[] sinPhi, double[] sin2Theta, double dzUm,
                           double[] no, double[] ne, double[] lamUm, double pol, double an, double[] out) {
+        trasmetti(strati, cosPhi, sinPhi, sin2Theta, dzUm, no, ne, lamUm, pol, an, null, 0, out);
+    }
+
+    /**
+     * Come sopra, con una lamina compensatrice dopo il campione: fasePiastra[l] è il suo sfasamento (null = nessuna
+     * lamina) e angPiastra l'angolo dell'asse lento, nello stesso riferimento di pol e an.
+     */
+    static void trasmetti(int strati, double[] cosPhi, double[] sinPhi, double[] sin2Theta, double dzUm,
+                          double[] no, double[] ne, double[] lamUm, double pol, double an,
+                          double[] fasePiastra, double angPiastra, double[] out) {
         double cp = Math.cos(pol), sp = Math.sin(pol), ca = Math.cos(an), sa = Math.sin(an);
+        double cpl = Math.cos(angPiastra), spl = Math.sin(angPiastra);
         for (int l = 0; l < lamUm.length; l++) {
             double exr = cp, exi = 0, eyr = sp, eyi = 0;
             double kdz = 2 * Math.PI * dzUm / lamUm[l], o = no[l], e = ne[l];
@@ -258,6 +468,15 @@ public final class Fisica {
                 double br2 = br * cm - bi * sm, bi2 = bi * cm + br * sm;        // * exp(+i meta)
                 exr = c * ar2 - s * br2; exi = c * ai2 - s * bi2;
                 eyr = s * ar2 + c * br2; eyi = s * ai2 + c * bi2;
+            }
+            if (fasePiastra != null) {                  // lamina: asse lento * exp(-i d/2), veloce * exp(+i d/2)
+                double meta = 0.5 * fasePiastra[l], cm = Math.cos(meta), sm = Math.sin(meta);
+                double ar = cpl * exr + spl * eyr, ai = cpl * exi + spl * eyi;
+                double br = -spl * exr + cpl * eyr, bi = -spl * exi + cpl * eyi;
+                double ar2 = ar * cm + ai * sm, ai2 = ai * cm - ar * sm;
+                double br2 = br * cm - bi * sm, bi2 = bi * cm + br * sm;
+                exr = cpl * ar2 - spl * br2; exi = cpl * ai2 - spl * bi2;
+                eyr = spl * ar2 + cpl * br2; eyi = spl * ai2 + cpl * bi2;
             }
             double r = ca * exr + sa * eyr, i = ca * exi + sa * eyi;
             out[l] = r * r + i * i;
@@ -281,6 +500,10 @@ public final class Fisica {
         public double analizzatoreDeg = 90;
         /** false: nessun campione, la luce attraversa solo i polarizzatori. */
         public boolean campione = true;
+        /** Inclinazione uniforme dell'asse fuori dal piano (per i solidi: 0 = asse ottico nel piano). */
+        public double tiltDeg = 0;
+        /** Lamina compensatrice tra campione e analizzatore, null = nessuna. */
+        public Compensatore compensatore;
 
         boolean uniforme() { return twistDeg == 0 && tiltCampoDeg == 0; }
     }
@@ -297,14 +520,16 @@ public final class Fisica {
         for (int k = 0; k < nz; k++) {
             double z = (k + 0.5) / nz;
             double phi = Math.toRadians(c.rubbingDeg + c.twistDeg * z);
-            double tilt = Math.toRadians(c.tiltCampoDeg * Math.sin(Math.PI * z));
+            double tilt = Math.toRadians(c.tiltDeg + c.tiltCampoDeg * Math.sin(Math.PI * z));
             double theta = Math.PI / 2 - tilt;
             cp[k] = Math.cos(phi); s[k] = Math.sin(phi);
             double st = Math.sin(theta); s2[k] = st * st;
         }
         double[] out = new double[sp.size()];
+        Compensatore comp = c.compensatore;
         trasmetti(nz, cp, s, s2, nz > 0 ? spessoreUm / nz : 0, n[0], n[1], sp.lamUm, 0.0,
-                Math.toRadians(c.analizzatoreDeg), out);
+                Math.toRadians(c.analizzatoreDeg), comp == null ? null : comp.fasi(sp.lamUm),
+                comp == null ? 0 : Math.toRadians(comp.angoloDeg), out);
         return out;
     }
 
@@ -335,6 +560,116 @@ public final class Fisica {
         return new double[]{n[0], n[1], dn, rit, rit / lamNm, mezza, t};
     }
 
+    /**
+     * Come riassunto, ma con l'inclinazione uniforme dell'asse (solidi tagliati non parallelamente all'asse ottico):
+     * n_o, n_e, dn = n_e - n_o (con il segno), dn' efficace, |ritardo| (nm), ordine, d lambda/2 efficace (um), T.
+     */
+    public static double[] riassuntoEfficace(Cella c, Materiale m, double tc, double lamNm) {
+        double lamUm = lamNm / 1000;
+        double[] n = m.indici(lamUm, tc);
+        double dn = n[1] - n[0];
+        double dnEff = neEfficace(n[0], n[1], c.tiltDeg) - n[0];
+        double rit = Math.abs(dnEff) * c.spessoreUm * 1000;
+        double mezza = Math.abs(dnEff) > 1e-9 ? lamUm / (2 * Math.abs(dnEff)) : Double.POSITIVE_INFINITY;
+        double t = spettroCella(c, m, tc, c.spessoreUm, new Spettro(lamNm, lamNm, 1))[0];
+        return new double[]{n[0], n[1], dn, dnEff, rit, rit / lamNm, mezza, t};
+    }
+
+    // ------------------------------------------------------------------ calcolo inverso dal colore
+
+    /**
+     * Rapporto dn(lambda)/dn(lamC) del materiale per ogni lunghezza d'onda dello spettro: il ritardo di uno stesso
+     * campione cambia con la lunghezza d'onda come la sua birifrangenza. Tutti 1 se a lamC il materiale è isotropo.
+     */
+    public static double[] dispersioneRitardo(Materiale m, double tc, double lamCnm, Spettro sp) {
+        double[] r = new double[sp.size()];
+        double[] nc = m.indici(lamCnm / 1000, tc);
+        double dc = nc[1] - nc[0];
+        for (int l = 0; l < r.length; l++) {
+            if (Math.abs(dc) < 1e-9) { r[l] = 1; continue; }
+            double[] n = m.indici(sp.lamUm[l], tc);
+            r[l] = (n[1] - n[0]) / dc;
+        }
+        return r;
+    }
+
+    /**
+     * Colori di un campione uniforme con ritardo gamma[i] (nm, alla lunghezza d'onda di calcolo) e asse lento a 45°
+     * dal polarizzatore, con l'analizzatore e la lamina compensatrice del microscopio. È la scala di Michel-Lévy
+     * per la configurazione scelta: il calcolo inverso cerca qui il colore osservato.
+     */
+    public static int[] coloriRitardo(double[] gamma, double[] dispersione, double analizzatoreDeg,
+                                      Compensatore comp, Spettro sp) {
+        int nl = sp.size();
+        double[] no = new double[nl], ne = new double[nl], out = new double[nl];
+        java.util.Arrays.fill(no, 1);
+        double r2 = Math.sqrt(0.5);
+        double[] cp = {r2}, s = {r2}, s2 = {1};
+        double[] fasi = comp == null ? null : comp.fasi(sp.lamUm);
+        double angP = comp == null ? 0 : Math.toRadians(comp.angoloDeg), an = Math.toRadians(analizzatoreDeg);
+        int[] colori = new int[gamma.length];
+        for (int i = 0; i < gamma.length; i++) {
+            // uno strato da 1 um con n_e - n_o pari al ritardo in um a ogni lunghezza d'onda
+            for (int l = 0; l < nl; l++) ne[l] = 1 + gamma[i] / 1000 * dispersione[l];
+            trasmetti(1, cp, s, s2, 1.0, no, ne, sp.lamUm, 0.0, an, fasi, angP, out);
+            colori[i] = sp.colore(out);
+        }
+        return colori;
+    }
+
+    /** Colore sRGB -> CIELAB (D65). */
+    public static double[] lab(int argb) {
+        double[] c = new double[3];
+        for (int k = 0; k < 3; k++) {
+            double v = ((argb >> (16 - 8 * k)) & 255) / 255.0;
+            c[k] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        }
+        double x = (0.4124 * c[0] + 0.3576 * c[1] + 0.1805 * c[2]) / 0.95047;
+        double y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        double z = (0.0193 * c[0] + 0.1192 * c[1] + 0.9505 * c[2]) / 1.08883;
+        double fx = fLab(x), fy = fLab(y), fz = fLab(z);
+        return new double[]{116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
+    }
+
+    private static double fLab(double t) {
+        return t > 216.0 / 24389 ? Math.cbrt(t) : (24389.0 / 27 * t + 16) / 116;
+    }
+
+    /** Differenza di colore CIE76 (Delta E) tra due colori sRGB: sotto 2-3 l'occhio non li distingue. */
+    public static double deltaE(int a, int b) {
+        double[] p = lab(a), q = lab(b);
+        double dl = p[0] - q[0], da = p[1] - q[1], db = p[2] - q[2];
+        return Math.sqrt(dl * dl + da * da + db * db);
+    }
+
+    /**
+     * Posizioni della scala con un colore simile a colori[scelto] (Delta E sotto soglia), una per ogni tratto:
+     * il minimo locale della differenza, lontano almeno distanza campioni dalla scelta. Al massimo max risultati,
+     * dal più simile.
+     */
+    public static int[] simili(int[] colori, int scelto, double soglia, int distanza, int max) {
+        int n = colori.length;
+        double[] d = new double[n];
+        for (int i = 0; i < n; i++) d[i] = deltaE(colori[i], colori[scelto]);
+        java.util.List<Integer> trovati = new java.util.ArrayList<>();
+        int i = 0;
+        while (i < n) {
+            if (d[i] >= soglia || Math.abs(i - scelto) < distanza) { i++; continue; }
+            int migliore = i;                       // tratto contiguo sotto soglia: tieni il minimo
+            while (i < n && d[i] < soglia && Math.abs(i - scelto) >= distanza) {
+                if (d[i] < d[migliore]) migliore = i;
+                i++;
+            }
+            trovati.add(migliore);
+        }
+        trovati.sort((a, b) -> Double.compare(d[a], d[b]));
+        int k = Math.min(max, trovati.size());
+        int[] r = new int[k];
+        for (int j = 0; j < k; j++) r[j] = trovati.get(j);
+        java.util.Arrays.sort(r);
+        return r;
+    }
+
     // ------------------------------------------------------------------ gocce
 
     public static final String[] CONFIGURAZIONI = {"Radiale", "Pre-radiale", "Bipolare", "Radiale con escape"};
@@ -346,6 +681,8 @@ public final class Fisica {
         public double analizzatoreDeg = 90;
         /** false: nessuna goccia, si vede solo il fondo tra i polarizzatori. */
         public boolean campione = true;
+        /** Lamina compensatrice tra campione e analizzatore, null = nessuna. */
+        public Compensatore compensatore;
     }
 
     /** Direttore nel punto (x, y, z) del disco unitario; scrive in n[0..2]. */
@@ -386,6 +723,9 @@ public final class Fisica {
         double[][] ind = indiciSpettro(m, tc, spettro);
         double rot = Math.toRadians(g.rotazioneDeg);
         double pol = -rot, an = -rot + Math.toRadians(g.analizzatoreDeg);
+        // la lamina è fissa nel microscopio, come i polarizzatori: ruota con loro rispetto alla goccia
+        double[] fasi = g.compensatore == null ? null : g.compensatore.fasi(spettro.lamUm);
+        double angP = g.compensatore == null ? 0 : -rot + Math.toRadians(g.compensatore.angoloDeg);
         double[] cp = new double[strati], sp = new double[strati], s2 = new double[strati], out = new double[spettro.size()];
         double[] n = new double[3];
         int[] img = new int[pixel * pixel];
@@ -396,7 +736,7 @@ public final class Fisica {
                 double x = -margine + 2 * margine * c / (pixel - 1);
                 double h = g.campione ? Math.sqrt(Math.max(0, 1 - x * x - y * y)) : 0;
                 if (h == 0) {                       // fuori dalla goccia: solo i polarizzatori
-                    trasmetti(0, cp, sp, s2, 0, ind[0], ind[1], spettro.lamUm, pol, an, out);
+                    trasmetti(0, cp, sp, s2, 0, ind[0], ind[1], spettro.lamUm, pol, an, fasi, angP, out);
                     img[r * pixel + c] = spettro.colore(out);
                     continue;
                 }
@@ -408,7 +748,7 @@ public final class Fisica {
                     cp[k] = Math.cos(phi); sp[k] = Math.sin(phi); s2[k] = st * st;
                 }
                 double dz = 2 * h * (g.diametroUm / 2) / strati;
-                trasmetti(strati, cp, sp, s2, dz, ind[0], ind[1], spettro.lamUm, pol, an, out);
+                trasmetti(strati, cp, sp, s2, dz, ind[0], ind[1], spettro.lamUm, pol, an, fasi, angP, out);
                 img[r * pixel + c] = spettro.colore(out);
             }
         }

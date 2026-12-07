@@ -12,6 +12,8 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -28,6 +30,7 @@ import android.text.method.DigitsKeyListener;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.AdapterView;
@@ -57,16 +60,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** LC Optics Pocket: celle e gocce di cristallo liquido al microscopio polarizzatore, in tasca. */
+/**
+ * LC Optics Pocket: celle e gocce di cristallo liquido, cristalli e film solidi al microscopio polarizzatore,
+ * e calcolo inverso di spessore e birifrangenza dal colore osservato.
+ */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.2";
+    static final String VERSIONE = "1.3";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
             ACCENTO = Color.parseColor("#0067c0"), AVVISO = Color.parseColor("#ffb74d");
-    static final double D_MAX_CUNEO = 20.0, T_MIN = -20, T_MAX = 150;
+    static final double D_MAX_CUNEO = 20.0, D_MAX_SOLIDI = 100.0, T_MIN = -20, T_MAX = 150;
     static final int PIXEL_GOCCIA = 180, STRATI_GOCCIA = 32;
     static final int APRI_FILE = 1, SALVA_FILE = 2;
+    static final int CELLA = 0, GOCCIA = 1, SOLIDI = 2, INVERSO = 3;
+    /** Scala del calcolo inverso: ORDINI righe da COLONNE campioni, ognuna lunga una lambda di calcolo. */
+    static final int ORDINI = 6, COLONNE = 200;
     static final String[] CONF_IT = {"Radiale", "Pre-radiale", "Bipolare", "Radiale con escape"},
             CONF_EN = {"Radial", "Pre-radial", "Bipolar", "Escaped radial"};
     // stesso ordine delle costanti Fisica.BIANCA ... Fisica.SODIO
@@ -76,11 +85,17 @@ public class MainActivity extends Activity {
             SORGENTI_EN = {"Ideal white (flat spectrum)", "Halogen (warm, 3200 K)",
             "Black body: choose the colour temperature", "Warm white LED (~3000 K)", "Cool white LED (~6500 K)",
             "Blue LED (460 nm)", "Green LED (525 nm)", "Red LED (630 nm)", "Sodium lamp (589 nm)"};
+    // stesso ordine delle costanti Fisica.NESSUNA ... Fisica.CUNEO_QUARZO
+    static final String[] LAMINE_IT = {"Nessuna", "Lamina λ (rosso di 1° ordine, 550 nm)", "Lamina λ/4 (137 nm)",
+            "Cuneo di quarzo (ritardo regolabile)"},
+            LAMINE_EN = {"None", "Full-wave plate λ (first-order red, 550 nm)", "Quarter-wave plate λ/4 (137 nm)",
+            "Quartz wedge (adjustable retardation)"};
     static final double T_COLORE_MIN = 1500, T_COLORE_MAX = 12000, LAMBDA_MIN = 400, LAMBDA_MAX = 700;
 
     private boolean en;                             // interfaccia in inglese
     private SharedPreferences prefs;
-    private final List<Fisica.Materiale> utente = new ArrayList<>();   // materiali aggiunti dall'utente
+    private final List<Fisica.Materiale> utente = new ArrayList<>();   // cristalli liquidi aggiunti dall'utente
+    private final List<Fisica.Solido> solidiUtente = new ArrayList<>();
 
     private Fisica.Materiale materiale = Fisica.MATERIALI[0];
     private int indiceMateriale = 0;
@@ -88,19 +103,35 @@ public class MainActivity extends Activity {
     private final Fisica.Cella cella = new Fisica.Cella();
     private final Fisica.Goccia goccia = new Fisica.Goccia();
     private final Fisica.Sorgente sorgente = new Fisica.Sorgente();
+    private final Fisica.Compensatore lamina = new Fisica.Compensatore();
     private Fisica.Spettro spCella = Fisica.VISIBILE, spGoccia = Fisica.GOCCE;   // pesati con la sorgente
     private double analizzatoreDeg = 90;
     private boolean conCampione = true;
+    /** Lambda di calcolo (nm) e da dove viene: 0 riferimento 550 nm, 1 sorgente, 2 scelta a mano. */
+    private double lambdaNm = 550, lambdaManualeNm = 550;
+    private int origineLambda = 0;
+    private boolean lambdaAMano = false;
 
-    private Spinner spinnerMateriali;
-    private LinearLayout pannelloCella, pannelloGoccia;
-    private Button tabCella, tabGoccia;
-    private TextView etTemperatura, numeri, statoGoccia;
-    private View campione, coloreSorgente;
-    private LinearLayout rigaTemperaturaColore;
-    private ImageView cuneo, immagineGoccia;
-    private Grafico grafico;
-    private SeekBar barraAsse;
+    private final Fisica.Cella solCella = new Fisica.Cella();
+    private Fisica.Solido solido = Fisica.SOLIDI[0];
+    private int indiceSolido = 0;
+
+    private int indiceInverso = 0;                  // 0 = cristallo liquido scelto sopra, poi i solidi
+    private double spessoreNotoUm = 5;
+    private double gammaSceltoNm = -1;              // ritardo del colore scelto nella scala, -1 = nessuno
+    private int[] scalaInversa;
+
+    private int scheda = CELLA;
+    private Spinner spinnerMateriali, spinnerSolidi, spinnerInverso;
+    private LinearLayout bloccoLC, pannelloCella, pannelloGoccia, pannelloSolidi, pannelloInverso;
+    private final Button[] tabs = new Button[4];
+    private TextView etTemperatura, statoGoccia, infoSolido, etLambda, risultatoInverso;
+    private View coloreSorgente, coloreInverso;
+    private LinearLayout rigaTemperaturaColore, rigaLambdaManuale, rigaRitardoCuneo, rigaAngoloLamina;
+    private Vista vistaCella, vistaSolido;
+    private ImageView immagineGoccia;
+    private SeekBar barraAsse, barraSpessoreSolido;
+    private TavolaColori tavola;
 
     private final ExecutorService lavoro = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -114,12 +145,16 @@ public class MainActivity extends Activity {
         String lingua = prefs.getString("lingua", "");
         en = lingua.isEmpty() ? !"it".equals(Locale.getDefault().getLanguage()) : lingua.equals("en");
         caricaMateriali();
+        caricaSolidi();
+        cella.compensatore = lamina;
+        solCella.compensatore = lamina;
+        solCella.spessoreUm = 30;
         String nomeIniziale = null;
-        boolean schedaCella = true;
+        int schedaIniziale = CELLA;
         if (stato != null) {
             nomeIniziale = stato.getString("materiale");
             temperatura = stato.getDouble("temperatura", 25);
-            schedaCella = stato.getBoolean("cella", true);
+            schedaIniziale = stato.getInt("scheda", CELLA);
         }
 
         LinearLayout radice = new LinearLayout(this);
@@ -139,56 +174,56 @@ public class MainActivity extends Activity {
         }
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(14), dp(10), dp(14), dp(24));
+        col.setPadding(dp(14), dp(6), dp(14), dp(24));
         sv.addView(col);
 
-        // ---------------------------------------------------------- materiale e temperatura (comuni)
-        col.addView(etichetta(t("Cristallo liquido", "Liquid crystal")));
+        // ---------------------------------------------------------- schede
+        LinearLayout r1 = new LinearLayout(this), r2 = new LinearLayout(this);
+        r1.setPadding(0, dp(6), 0, dp(4));
+        r2.setPadding(0, dp(4), 0, dp(4));
+        String[] nomi = {t("Cella", "Cell"), t("Goccia", "Droplet"), t("Solidi", "Solids"), t("Dal colore", "From colour")};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            tabs[i] = scheda(nomi[i]);
+            tabs[i].setOnClickListener(v -> mostraScheda(k));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % 2 == 1) lp.leftMargin = dp(8);
+            (i < 2 ? r1 : r2).addView(tabs[i], lp);
+        }
+        col.addView(r1);
+        col.addView(r2);
+
+        // ---------------------------------------------------------- cristallo liquido e temperatura
+        bloccoLC = colonna();
+        bloccoLC.addView(etichetta(t("Cristallo liquido", "Liquid crystal")));
         LinearLayout rigaMat = new LinearLayout(this);
         rigaMat.setGravity(Gravity.CENTER_VERTICAL);
         spinnerMateriali = spinner(new String[0]);
         rigaMat.addView(spinnerMateriali, new LinearLayout.LayoutParams(0, -2, 1));
-        Button modifica = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        modifica.setText("✎");
-        modifica.setTextSize(22);
-        modifica.setTextColor(TESTO);
-        modifica.setContentDescription(t("Modifica o copia il materiale", "Edit or copy the material"));
-        modifica.setOnClickListener(v -> {
-            boolean mio = indiceMateriale >= Fisica.MATERIALI.length;
-            apriEditor(materiale, mio);
-        });
-        rigaMat.addView(modifica, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        col.addView(rigaMat);
+        rigaMat.addView(bottoneModifica(v -> apriEditor(materiale, indiceMateriale >= Fisica.MATERIALI.length)),
+                new LinearLayout.LayoutParams(dp(52), dp(52)));
+        bloccoLC.addView(rigaMat);
         spinnerMateriali.setOnItemSelectedListener(selezione(this::sceltoMateriale));
         riempiMateriali(nomeIniziale);
-
         etTemperatura = etichetta("");
-        col.addView(etTemperatura);
-        col.addView(barra((int) ((T_MAX - T_MIN) * 2), (int) Math.round((temperatura - T_MIN) * 2),
+        bloccoLC.addView(etTemperatura);
+        bloccoLC.addView(barra((int) ((T_MAX - T_MIN) * 2), (int) Math.round((temperatura - T_MIN) * 2),
                 v -> { temperatura = v / 2.0 + T_MIN; aggiornaTutto(); }));
-
-        // ---------------------------------------------------------- schede
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(0, dp(12), 0, dp(8));
-        tabCella = scheda(t("Cella", "Cell"));
-        tabGoccia = scheda(t("Goccia", "Droplet"));
-        tabs.addView(tabCella, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.leftMargin = dp(8);
-        tabs.addView(tabGoccia, lp);
-        tabCella.setOnClickListener(v -> mostraScheda(true));
-        tabGoccia.setOnClickListener(v -> mostraScheda(false));
-        col.addView(tabs);
+        col.addView(bloccoLC);
 
         pannelloCella = costruisciCella();
         pannelloGoccia = costruisciGoccia();
+        pannelloSolidi = costruisciSolidi();
+        pannelloInverso = costruisciInverso();
         col.addView(pannelloCella);
         col.addView(pannelloGoccia);
+        col.addView(pannelloSolidi);
+        col.addView(pannelloInverso);
         col.addView(costruisciMicroscopio());
 
         setContentView(radice);
-        mostraScheda(schedaCella);
-        aggiornaTutto();
+        aggiornaLambda();
+        mostraScheda(schedaIniziale);
     }
 
     @Override
@@ -196,7 +231,7 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putString("materiale", materiale.nome);
         out.putDouble("temperatura", temperatura);
-        out.putBoolean("cella", pannelloCella == null || pannelloCella.getVisibility() == View.VISIBLE);
+        out.putInt("scheda", scheda);
     }
 
     @Override
@@ -214,35 +249,87 @@ public class MainActivity extends Activity {
         return en ? Locale.US : Locale.ITALIAN;
     }
 
+    // ------------------------------------------------------------------ vista comune a cella e solidi
+
+    /** Quadrato del colore con i numeri, cuneo di spessori e spettro trasmesso. */
+    private static final class Vista {
+        View quadrato;
+        TextView numeri;
+        ImageView cuneo;
+        Grafico grafico;
+        double dMax;
+    }
+
+    private Vista costruisciVista(LinearLayout p, double dMax) {
+        Vista v = new Vista();
+        v.dMax = dMax;
+        LinearLayout riga = new LinearLayout(this);
+        riga.setGravity(Gravity.CENTER_VERTICAL);
+        v.quadrato = new View(this);
+        riga.addView(v.quadrato, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        v.numeri = new TextView(this);
+        v.numeri.setTextColor(TESTO);
+        v.numeri.setTextSize(14);
+        v.numeri.setTypeface(Typeface.MONOSPACE);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
+        np.leftMargin = dp(12);
+        riga.addView(v.numeri, np);
+        p.addView(riga);
+
+        p.addView(etichetta(t("Cuneo da 0 a " + (int) dMax + " µm (la linea bianca è lo spessore scelto)",
+                "Wedge from 0 to " + (int) dMax + " µm (the white line is the chosen thickness)")));
+        v.cuneo = new ImageView(this);
+        v.cuneo.setScaleType(ImageView.ScaleType.FIT_XY);
+        p.addView(v.cuneo, new LinearLayout.LayoutParams(-1, dp(44)));
+
+        p.addView(etichetta(t("Spettro 400–700 nm: area = emissione della sorgente, linea = luce trasmessa",
+                "Spectrum 400–700 nm: area = light source emission, line = transmitted light")));
+        v.grafico = new Grafico(this);
+        p.addView(v.grafico, new LinearLayout.LayoutParams(-1, dp(120)));
+        return v;
+    }
+
+    /** Colore, cuneo e spettro della cella c (anche un solido) con i numeri già pronti in testo. */
+    private void disegnaVista(Vista v, Fisica.Cella c, Fisica.Materiale m, double tc, String testo) {
+        double[] tr = Fisica.spettroCella(c, m, tc, c.spessoreUm, spCella);
+        v.quadrato.setBackground(riquadro(spCella.colore(tr), 10));
+        String tot = String.format(loc(), "T_tot = %.0f %%", spCella.trasmissioneVisiva(tr) * 100);
+        v.numeri.setText(pedici(testo + tot));
+
+        int w = 360, h = 8;
+        int[] riga = Fisica.cuneo(c, m, tc, 0, v.dMax, w, spCella);
+        int[] px = new int[w * h];
+        int marca = (int) Math.round(c.spessoreUm / v.dMax * (w - 1));
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                px[y * w + x] = Math.abs(x - marca) <= 1 ? Color.WHITE : riga[x];
+        v.cuneo.setImageBitmap(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888));
+
+        Fisica.Spettro fine = new Fisica.Spettro(LAMBDA_MIN, LAMBDA_MAX, 0.5);
+        double[] tf = Fisica.spettroCella(c, m, tc, c.spessoreUm, fine);
+        double[] em = new double[fine.size()];
+        double max = 0;
+        for (int i = 0; i < em.length; i++) { em[i] = sorgente.emissione(fine.lamNm[i]); max = Math.max(max, em[i]); }
+        for (int i = 0; i < em.length; i++) em[i] = max > 0 ? em[i] / max : 0;
+        v.grafico.imposta(fine.lamNm, tf, em);
+    }
+
+    /** "λ = 550 nm (riferimento)" e simili. */
+    private String rigaLambda() {
+        String[] o = en ? new String[]{"reference", "source", "manual"} : new String[]{"riferimento", "sorgente", "manuale"};
+        return String.format(loc(), "λ = %s nm (%s)\n", numeroLambda(), o[origineLambda]);
+    }
+
+    private String numeroLambda() {
+        return Math.abs(lambdaNm - Math.round(lambdaNm)) < 0.05 ? String.valueOf(Math.round(lambdaNm))
+                : String.format(loc(), "%.1f", lambdaNm);
+    }
+
     // ------------------------------------------------------------------ cella
 
     private LinearLayout costruisciCella() {
         LinearLayout p = colonna();
-
-        LinearLayout riga = new LinearLayout(this);
-        riga.setGravity(Gravity.CENTER_VERTICAL);
-        campione = new View(this);
-        riga.addView(campione, new LinearLayout.LayoutParams(dp(96), dp(96)));
-        numeri = new TextView(this);
-        numeri.setTextColor(TESTO);
-        numeri.setTextSize(14);
-        numeri.setTypeface(Typeface.MONOSPACE);
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
-        np.leftMargin = dp(12);
-        riga.addView(numeri, np);
-        p.addView(riga);
-
-        p.addView(etichetta(t("Cuneo da 0 a " + (int) D_MAX_CUNEO + " µm (la linea bianca è lo spessore scelto)",
-                "Wedge from 0 to " + (int) D_MAX_CUNEO + " µm (the white line is the chosen thickness)")));
-        cuneo = new ImageView(this);
-        cuneo.setScaleType(ImageView.ScaleType.FIT_XY);
-        p.addView(cuneo, new LinearLayout.LayoutParams(-1, dp(44)));
-
-        p.addView(etichetta(t("Spettro 400–700 nm: area = emissione della sorgente, linea = luce trasmessa",
-                "Spectrum 400–700 nm: area = light source emission, line = transmitted light")));
-        grafico = new Grafico(this);
-        p.addView(grafico, new LinearLayout.LayoutParams(-1, dp(120)));
-
+        vistaCella = costruisciVista(p, D_MAX_CUNEO);
         p.addView(slider(t("Spessore", "Thickness"), 200, 50,
                 v -> { cella.spessoreUm = v / 10.0; return String.format(loc(), "%.1f µm", cella.spessoreUm); }, this::aggiornaCella));
         p.addView(slider(t("Angolo direttore–polarizzatore", "Director–polarizer angle"), 90, 45,
@@ -254,45 +341,249 @@ public class MainActivity extends Activity {
     }
 
     private void aggiornaCella() {
+        if (scheda != CELLA) return;
         cella.analizzatoreDeg = analizzatoreDeg;
         cella.campione = conCampione;
-        double[] r = Fisica.riassunto(cella, materiale, temperatura, 550);
-        double[] tr = Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, spCella);
-        int col = spCella.colore(tr);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(col);
-        g.setCornerRadius(dp(10));
-        g.setStroke(dp(1), Color.parseColor("#4a4a4a"));
-        campione.setBackground(g);
+        double[] r = Fisica.riassunto(cella, materiale, temperatura, lambdaNm);
         String mezza = Double.isInfinite(r[5]) ? "—" : String.format(loc(), "%.2f µm", r[5]);
-        String tot = String.format(loc(), "T_tot = %.0f %%", spCella.trasmissioneVisiva(tr) * 100);
         String testo = conCampione
-                ? String.format(loc(), "λ = 550 nm\nn_o = %.4f\nn_e = %.4f\nΔn = %.4f\nΓ = %.0f nm\n"
+                ? rigaLambda() + String.format(loc(), "n_o = %.4f\nn_e = %.4f\nΔn = %.4f\nΓ = %.0f nm\n"
                         + t("ordine", "order") + " = %.2f\nT = %.0f %%\nd(λ/2) = %s\n",
-                        r[0], r[1], r[2], r[3], r[4], r[6] * 100, mezza) + tot
-                : t("Senza campione", "No sample") + String.format(loc(), "\nλ = 550 nm\nT = %.0f %%\n", r[6] * 100) + tot;
-        numeri.setText(pedici(testo));
-
-        int w = 360;
-        int[] riga = Fisica.cuneo(cella, materiale, temperatura, 0, D_MAX_CUNEO, w, spCella);
-        int h = 8;
-        int[] px = new int[w * h];
-        int marca = (int) Math.round(cella.spessoreUm / D_MAX_CUNEO * (w - 1));
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                px[y * w + x] = Math.abs(x - marca) <= 1 ? Color.WHITE : riga[x];
-        cuneo.setImageBitmap(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888));
-
-        Fisica.Spettro fine = new Fisica.Spettro(LAMBDA_MIN, LAMBDA_MAX, 0.5);
-        double[] tf = Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, fine);
-        double[] em = new double[fine.size()];
-        double max = 0;
-        for (int i = 0; i < em.length; i++) { em[i] = sorgente.emissione(fine.lamNm[i]); max = Math.max(max, em[i]); }
-        for (int i = 0; i < em.length; i++) em[i] = max > 0 ? em[i] / max : 0;
-        grafico.imposta(fine.lamNm, tf, em);
+                        r[0], r[1], r[2], r[3], r[4], r[6] * 100, mezza)
+                : t("Senza campione", "No sample") + "\n" + rigaLambda() + String.format(loc(), "T = %.0f %%\n", r[6] * 100);
+        disegnaVista(vistaCella, cella, materiale, temperatura, testo);
     }
 
-    // ------------------------------------------------------------------ microscopio (comune a cella e goccia)
+    // ------------------------------------------------------------------ solidi
+
+    private LinearLayout costruisciSolidi() {
+        LinearLayout p = colonna();
+        p.addView(etichetta(t("Cristallo o film solido", "Solid crystal or film")));
+        LinearLayout riga = new LinearLayout(this);
+        riga.setGravity(Gravity.CENTER_VERTICAL);
+        spinnerSolidi = spinner(new String[0]);
+        riga.addView(spinnerSolidi, new LinearLayout.LayoutParams(0, -2, 1));
+        riga.addView(bottoneModifica(v -> apriEditorSolido(solido, indiceSolido >= Fisica.SOLIDI.length)),
+                new LinearLayout.LayoutParams(dp(52), dp(52)));
+        p.addView(riga);
+        spinnerSolidi.setOnItemSelectedListener(selezione(this::sceltoSolido));
+        infoSolido = etichetta("");
+        p.addView(infoSolido);
+
+        vistaSolido = costruisciVista(p, D_MAX_SOLIDI);
+        LinearLayout sp = slider(t("Spessore", "Thickness"), (int) (D_MAX_SOLIDI * 10), (int) (solCella.spessoreUm * 10),
+                v -> { solCella.spessoreUm = Math.max(0.1, v / 10.0); return String.format(loc(), "%.1f µm", solCella.spessoreUm); },
+                this::aggiornaSolidi);
+        barraSpessoreSolido = (SeekBar) sp.getChildAt(1);
+        p.addView(sp);
+        p.addView(slider(t("Angolo asse ottico–polarizzatore", "Optic axis–polarizer angle"), 90, 45,
+                v -> { solCella.rubbingDeg = v; return v + "°"; }, this::aggiornaSolidi));
+        p.addView(slider(t("Inclinazione dell'asse ottico fuori dal piano", "Tilt of the optic axis out of the plane"), 90, 0,
+                v -> {
+                    solCella.tiltDeg = v;
+                    return v + "°" + (v == 0 ? t(" (nel piano: Δn massima)", " (in the plane: maximum Δn)")
+                            : v == 90 ? t(" (lungo la luce: estinzione)", " (along the light: extinction)") : "");
+                }, this::aggiornaSolidi));
+        riempiSolidi(null);
+        return p;
+    }
+
+    private String nomeSolido(Fisica.Solido s) {
+        return en ? s.nomeEn : s.nome;
+    }
+
+    private Fisica.Solido solidoIn(int i) {
+        return i < Fisica.SOLIDI.length ? Fisica.SOLIDI[i] : solidiUtente.get(i - Fisica.SOLIDI.length);
+    }
+
+    private String[] nomiSolidi() {
+        String[] v = new String[Fisica.SOLIDI.length + solidiUtente.size()];
+        for (int i = 0; i < v.length; i++) v[i] = nomeSolido(solidoIn(i));
+        return v;
+    }
+
+    private void riempiSolidi(String daSelezionare) {
+        List<String> voci = new ArrayList<>();
+        for (String s : nomiSolidi()) voci.add(s);
+        voci.add("＋ " + t("Nuovo materiale solido…", "New solid material…"));
+        spinnerSolidi.setAdapter(adattatore(voci.toArray(new String[0])));
+        int idx = 0;
+        for (int i = 0; i < voci.size() - 1; i++)
+            if (solidoIn(i).nome.equals(daSelezionare)) idx = i;
+        indiceSolido = idx;
+        solido = solidoIn(idx);
+        spinnerSolidi.setSelection(idx);
+        if (spinnerInverso != null) riempiInverso();
+    }
+
+    private void sceltoSolido(int pos) {
+        if (pos == Fisica.SOLIDI.length + solidiUtente.size()) {       // "+ Nuovo materiale solido…"
+            spinnerSolidi.setSelection(indiceSolido);
+            apriEditorSolido(solido, false);
+            return;
+        }
+        if (pos == indiceSolido && solidoIn(pos) == solido && infoSolido.getText().length() > 0) return;
+        indiceSolido = pos;
+        solido = solidoIn(pos);
+        barraSpessoreSolido.setProgress((int) Math.round(Math.min(D_MAX_SOLIDI, solido.spessoreTipicoUm) * 10));
+        aggiornaSolidi();
+    }
+
+    private void aggiornaSolidi() {
+        if (infoSolido == null || scheda != SOLIDI) return;
+        double[] n0 = solido.indici(lambdaNm / 1000, 25);
+        boolean positivo = n0[1] > n0[0];
+        infoSolido.setText(pedici(t("Uniassico ", "Uniaxial, ") + (positivo ? t("positivo (+): n_e > n_o", "positive (+): n_e > n_o")
+                : t("negativo (−): n_e < n_o", "negative (−): n_e < n_o"))));
+        solCella.analizzatoreDeg = analizzatoreDeg;
+        solCella.campione = conCampione;
+        double[] r = Fisica.riassuntoEfficace(solCella, solido, 25, lambdaNm);
+        String testo;
+        if (conCampione) {
+            String mezza = Double.isInfinite(r[6]) ? "—" : String.format(loc(), "%.1f µm", r[6]);
+            testo = rigaLambda() + String.format(loc(), "n_o = %.4f\nn_e = %.4f\nΔn = %+.4f\n", r[0], r[1], r[2])
+                    + (solCella.tiltDeg > 0 ? String.format(loc(), "Δn' = %+.4f\n", r[3]) : "")
+                    + String.format(loc(), "Γ = %.0f nm\n" + t("ordine", "order") + " = %.2f\nT = %.0f %%\nd(λ/2) = %s\n",
+                            r[4], r[5], r[7] * 100, mezza);
+        } else {
+            testo = t("Senza campione", "No sample") + "\n" + rigaLambda() + String.format(loc(), "T = %.0f %%\n", r[7] * 100);
+        }
+        disegnaVista(vistaSolido, solCella, solido, 25, testo);
+    }
+
+    // ------------------------------------------------------------------ calcolo inverso dal colore
+
+    private LinearLayout costruisciInverso() {
+        LinearLayout p = colonna();
+        p.addView(etichetta(t("Materiale del campione", "Sample material")));
+        spinnerInverso = spinner(new String[0]);
+        spinnerInverso.setOnItemSelectedListener(selezione(i -> {
+            if (i == indiceInverso) return;
+            indiceInverso = i;
+            aggiornaInverso();
+        }));
+        p.addView(spinnerInverso);
+        riempiInverso();
+
+        TextView spiega = etichetta(t("Tutti i colori che può dare un campione birifrangente con il microscopio impostato "
+                + "qui sotto (sorgente, filtro, analizzatore, lamina), con l'asse lento del campione a 45° dal "
+                + "polarizzatore. Ogni riga è un ordine, lunga una λ. Tocca il colore che vedi al microscopio.",
+                "All the colours a birefringent sample can give with the microscope set up below (source, filter, "
+                + "analyzer, plate), with the slow axis of the sample at 45° from the polarizer. Each row is one order, "
+                + "one λ long. Tap the colour you see in the microscope."));
+        p.addView(spiega);
+        tavola = new TavolaColori(this);
+        tavola.setContentDescription(t("Scala dei colori: tocca un colore", "Colour chart: tap a colour"));
+        tavola.ascolta = i -> { gammaSceltoNm = gammaDi(i); mostraRisultatoInverso(); };
+        p.addView(tavola, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout riga = new LinearLayout(this);
+        riga.setGravity(Gravity.CENTER_VERTICAL);
+        riga.setPadding(0, dp(12), 0, 0);
+        coloreInverso = new View(this);
+        riga.addView(coloreInverso, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        risultatoInverso = new TextView(this);
+        risultatoInverso.setTextColor(TESTO);
+        risultatoInverso.setTextSize(14);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
+        rp.leftMargin = dp(12);
+        riga.addView(risultatoInverso, rp);
+        p.addView(riga);
+
+        p.addView(slider(t("Spessore noto (per ricavare Δn)", "Known thickness (to get Δn)"), 1000, (int) (spessoreNotoUm * 10),
+                v -> { spessoreNotoUm = Math.max(0.1, v / 10.0); return String.format(loc(), "%.1f µm", spessoreNotoUm); },
+                this::mostraRisultatoInverso));
+        return p;
+    }
+
+    private void riempiInverso() {
+        String[] s = nomiSolidi();
+        String[] v = new String[s.length + 1];
+        v[0] = t("Cristallo liquido scelto sopra", "Liquid crystal chosen above");
+        System.arraycopy(s, 0, v, 1, s.length);
+        if (indiceInverso >= v.length) indiceInverso = 0;
+        spinnerInverso.setAdapter(adattatore(v));
+        spinnerInverso.setSelection(indiceInverso);
+    }
+
+    private Fisica.Materiale materialeInverso() {
+        return indiceInverso == 0 ? materiale : solidoIn(indiceInverso - 1);
+    }
+
+    private String nomeMaterialeInverso() {
+        if (indiceInverso > 0) return nomeSolido(solidoIn(indiceInverso - 1));
+        String nome = indiceMateriale < Fisica.MATERIALI.length ? nomePreset(indiceMateriale) : materiale.nome;
+        return String.format(loc(), t("%s a %.1f °C", "%s at %.1f °C"), nome, temperatura);
+    }
+
+    /** Ritardo (nm) della posizione i della scala. */
+    private double gammaDi(int i) {
+        return i * lambdaNm / COLONNE;
+    }
+
+    private void aggiornaInverso() {
+        if (tavola == null || scheda != INVERSO) return;
+        int n = ORDINI * COLONNE;
+        double[] g = new double[n];
+        for (int i = 0; i < n; i++) g[i] = gammaDi(i);
+        double[] disp = Fisica.dispersioneRitardo(materialeInverso(), temperatura, lambdaNm, spCella);
+        scalaInversa = Fisica.coloriRitardo(g, disp, analizzatoreDeg, lamina, spCella);
+        String[] et = new String[ORDINI];
+        for (int k = 0; k < ORDINI; k++) et[k] = en ? (k + 1) + (k == 0 ? "st" : k == 1 ? "nd" : k == 2 ? "rd" : "th") : (k + 1) + "°";
+        tavola.imposta(scalaInversa, ORDINI, COLONNE, et);
+        mostraRisultatoInverso();
+    }
+
+    private void mostraRisultatoInverso() {
+        if (risultatoInverso == null || scalaInversa == null) return;
+        int sceltaInversa = gammaSceltoNm < 0 ? -1 : (int) Math.round(gammaSceltoNm * COLONNE / lambdaNm);
+        if (sceltaInversa < 0 || sceltaInversa >= scalaInversa.length) {
+            coloreInverso.setBackground(riquadro(Color.TRANSPARENT, 10));
+            risultatoInverso.setText(t("Tocca un colore nella scala.", "Tap a colour in the chart."));
+            tavola.segna(-1, new int[0]);
+            return;
+        }
+        double gamma = gammaDi(sceltaInversa);
+        int[] alt = Fisica.simili(scalaInversa, sceltaInversa, 10, COLONNE * 3 / 20, 4);
+        tavola.segna(sceltaInversa, alt);
+        coloreInverso.setBackground(riquadro(scalaInversa[sceltaInversa], 10));
+
+        Fisica.Materiale m = materialeInverso();
+        double[] nn = m.indici(lambdaNm / 1000, temperatura);
+        double dn = Math.abs(nn[1] - nn[0]);
+        StringBuilder s = new StringBuilder();
+        s.append(String.format(loc(), "Γ = %.0f nm  (" + t("ordine", "order") + " %.2f, λ = %s nm)\n",
+                gamma, gamma / lambdaNm, numeroLambda()));
+        if (dn < 1e-6) {
+            s.append(t("Il materiale è isotropo a questa temperatura: lo spessore non si può ricavare.",
+                    "The material is isotropic at this temperature: the thickness cannot be found."));
+        } else {
+            s.append(String.format(loc(), t("Spessore con %s (Δn = %.4f): d = %s", "Thickness with %s (Δn = %.4f): d = %s"),
+                    nomeMaterialeInverso(), dn, spessore(gamma / dn)));
+        }
+        s.append(String.format(loc(), t("\nBirifrangenza con lo spessore noto (%.1f µm): Δn = Γ/d = %.4f",
+                "\nBirefringence with the known thickness (%.1f µm): Δn = Γ/d = %.4f"),
+                spessoreNotoUm, gamma / 1000 / spessoreNotoUm));
+        if (alt.length > 0) {
+            s.append(t("\nColore simile anche a: ", "\nSimilar colour also at: "));
+            for (int k = 0; k < alt.length; k++) {
+                double ga = gammaDi(alt[k]);
+                if (k > 0) s.append(", ");
+                s.append(String.format(loc(), "Γ ≈ %.0f nm", ga));
+                if (dn >= 1e-6) s.append(" (d ≈ ").append(spessore(ga / dn)).append(")");
+            }
+            s.append(t(" — per distinguerli conta le frange o usa una lamina.",
+                    " — to tell them apart count the fringes or use a plate."));
+        }
+        risultatoInverso.setText(s.toString());
+    }
+
+    private String spessore(double gammaSuDnNm) {
+        double um = gammaSuDnNm / 1000;
+        return String.format(loc(), um < 10 ? "%.2f µm" : "%.1f µm", um);
+    }
+
+    // ------------------------------------------------------------------ microscopio (comune)
 
     private LinearLayout costruisciMicroscopio() {
         LinearLayout p = colonna();
@@ -356,13 +647,49 @@ public class MainActivity extends Activity {
         p.addView(b[0]);
         p.addView(b[1]);
 
+        // lambda di calcolo: automatica o scelta a mano
+        etLambda = etichetta("");
+        p.addView(etLambda);
+        p.addView(interruttore(t("Scegli λ a mano", "Set λ by hand"), false, v -> {
+            lambdaAMano = v;
+            rigaLambdaManuale.setVisibility(v ? View.VISIBLE : View.GONE);
+            aggiornaLambda();
+            aggiornaTutto();
+        }));
+        rigaLambdaManuale = slider(t("λ manuale", "Manual λ"), (int) (LAMBDA_MAX - LAMBDA_MIN), (int) (lambdaManualeNm - LAMBDA_MIN),
+                v -> { lambdaManualeNm = LAMBDA_MIN + v; return (int) lambdaManualeNm + " nm"; },
+                () -> { aggiornaLambda(); aggiornaTutto(); });
+        rigaLambdaManuale.setVisibility(View.GONE);
+        p.addView(rigaLambdaManuale);
+
         p.addView(slider(t("Angolo tra polarizzatore e analizzatore", "Angle between polarizer and analyzer"), 180, 90,
                 v -> {
                     analizzatoreDeg = v;
                     return v + "°" + (v == 90 ? t(" (incrociati)", " (crossed)")
                             : v == 0 || v == 180 ? t(" (paralleli)", " (parallel)") : "");
                 }, this::aggiornaTutto));
-        p.addView(interruttore(t("Senza campione (solo luce e polarizzatori)", "No sample (light and polarizers only)"),
+
+        // lamina compensatrice tra campione e analizzatore
+        p.addView(etichetta(t("Lamina compensatrice (tra campione e analizzatore)", "Compensator plate (between sample and analyzer)")));
+        Spinner sl = spinner(en ? LAMINE_EN : LAMINE_IT);
+        p.addView(sl);
+        rigaRitardoCuneo = slider(t("Ritardo del cuneo a 550 nm", "Wedge retardation at 550 nm"), 500, (int) (lamina.ritardoCuneoNm / 5),
+                v -> { lamina.ritardoCuneoNm = 5 * v; return (int) lamina.ritardoCuneoNm + " nm"; }, this::aggiornaTutto);
+        rigaAngoloLamina = slider(t("Asse lento della lamina rispetto al polarizzatore", "Slow axis of the plate from the polarizer"),
+                180, (int) lamina.angoloDeg, v -> { lamina.angoloDeg = v; return v + "°"; }, this::aggiornaTutto);
+        rigaRitardoCuneo.setVisibility(View.GONE);
+        rigaAngoloLamina.setVisibility(View.GONE);
+        p.addView(rigaRitardoCuneo);
+        p.addView(rigaAngoloLamina);
+        sl.setOnItemSelectedListener(selezione(i -> {
+            if (i == lamina.tipo) return;
+            lamina.tipo = i;
+            rigaRitardoCuneo.setVisibility(i == Fisica.CUNEO_QUARZO ? View.VISIBLE : View.GONE);
+            rigaAngoloLamina.setVisibility(i == Fisica.NESSUNA ? View.GONE : View.VISIBLE);
+            aggiornaTutto();
+        }));
+
+        p.addView(interruttore(t("Senza campione (solo luce, polarizzatori e lamina)", "No sample (light, polarizers and plate only)"),
                 false, v -> { conCampione = !v; aggiornaTutto(); }));
         return p;
     }
@@ -373,7 +700,26 @@ public class MainActivity extends Activity {
             rigaTemperaturaColore.setVisibility(sorgente.tipo == Fisica.CORPO_NERO ? View.VISIBLE : View.GONE);
         spCella = Fisica.Spettro.per(sorgente, 31, 10);
         spGoccia = Fisica.Spettro.per(sorgente, 13, 25);
+        aggiornaLambda();
         aggiornaTutto();
+    }
+
+    /** Sceglie la lambda di calcolo (automatica dalla sorgente o a mano) e aggiorna la sua etichetta. */
+    private void aggiornaLambda() {
+        if (lambdaAMano) {
+            lambdaNm = lambdaManualeNm;
+            origineLambda = 2;
+        } else {
+            double[] a = Fisica.lambdaAutomatica(sorgente);
+            lambdaNm = a[0];
+            origineLambda = (int) a[1];
+        }
+        if (etLambda == null) return;
+        String perche = origineLambda == 2 ? t("scelta a mano", "set by hand")
+                : origineLambda == 1 ? t("centro della luce (quasi monocromatica o filtrata)",
+                        "centre of the light (nearly monochromatic or filtered)")
+                : t("riferimento (spettro largo)", "reference (broad spectrum)");
+        etLambda.setText(String.format(loc(), t("λ di calcolo: %s nm, %s", "Calculation λ: %s nm, %s"), numeroLambda(), perche));
     }
 
     // ------------------------------------------------------------------ goccia
@@ -410,7 +756,7 @@ public class MainActivity extends Activity {
 
     /** Ricalcola la goccia poco dopo l'ultimo movimento dei cursori. */
     private void programmaGoccia() {
-        if (statoGoccia == null) return;
+        if (statoGoccia == null || scheda != GOCCIA) return;
         ui.removeCallbacks(calcolaGocciaRitardato);
         ui.postDelayed(calcolaGocciaRitardato, 120);
     }
@@ -421,6 +767,7 @@ public class MainActivity extends Activity {
         annulla = mio;
         goccia.analizzatoreDeg = analizzatoreDeg;
         goccia.campione = conCampione;
+        goccia.compensatore = lamina;
         final Fisica.Goccia g = copia(goccia);
         final Fisica.Spettro sp = spGoccia;
         final Fisica.Materiale m = materiale;
@@ -438,6 +785,9 @@ public class MainActivity extends Activity {
                 int a = (int) Math.round(g.analizzatoreDeg);
                 String pol = String.format(loc(), t("polarizzatori a %d°", "polarizers at %d°"), a)
                         + (a == 90 ? t(" (incrociati)", " (crossed)") : a == 0 || a == 180 ? t(" (paralleli)", " (parallel)") : "");
+                if (g.compensatore != null && g.compensatore.tipo != Fisica.NESSUNA)
+                    pol += String.format(loc(), t(", lamina %.0f nm a %.0f°", ", %.0f nm plate at %.0f°"),
+                            g.compensatore.ritardoNm(), g.compensatore.angoloDeg);
                 String cosa = g.campione ? String.format(loc(), "%s, %.0f µm", (en ? CONF_EN : CONF_IT)[g.configurazione], g.diametroUm)
                         : t("Senza goccia", "No droplet");
                 statoGoccia.setText(String.format(loc(), t("%s, %s — calcolata in %.1f s", "%s, %s — computed in %.1f s"),
@@ -451,10 +801,11 @@ public class MainActivity extends Activity {
         g.configurazione = s.configurazione; g.diametroUm = s.diametroUm; g.assaDeg = s.assaDeg;
         g.rotazioneDeg = s.rotazioneDeg; g.offsetDifetto = s.offsetDifetto;
         g.analizzatoreDeg = s.analizzatoreDeg; g.campione = s.campione;
+        g.compensatore = s.compensatore == null ? null : s.compensatore.copia();
         return g;
     }
 
-    // ------------------------------------------------------------------ materiali
+    // ------------------------------------------------------------------ cristalli liquidi
 
     private String nomePreset(int i) {
         String n = Fisica.MATERIALI[i].nome;
@@ -547,19 +898,13 @@ public class MainActivity extends Activity {
         EditText tref = campo(f, t("Temperatura a cui valgono n_o e n_e (°C)", "Temperature of n_o and n_e (°C)"),
                 testoNum(base.tRefC), true);
         EditText tni = campo(f, t("Temperatura di transizione T_NI (°C)", "Clearing point T_NI (°C)"), testoNum(base.tni), true);
-        TextView av = etichetta(t("Avanzate: se non le conosci, lascia questi valori",
-                "Advanced: if you don't know them, keep these values"));
-        av.setTypeface(Typeface.DEFAULT_BOLD);
-        av.setPadding(0, dp(16), 0, 0);
-        f.addView(av);
+        f.addView(titoletto(t("Avanzate: se non le conosci, lascia questi valori",
+                "Advanced: if you don't know them, keep these values")));
         EditText bo = campo(f, t("Dispersione di Cauchy B_o (µm²)", "Cauchy dispersion B_o (µm²)"), testoNum(base.bo), true);
         EditText be = campo(f, t("Dispersione di Cauchy B_e (µm²)", "Cauchy dispersion B_e (µm²)"), testoNum(base.be), true);
         EditText beta = campo(f, t("Esponente di Haller β (variazione con la temperatura)",
                 "Haller exponent β (temperature dependence)"), testoNum(base.beta), true);
-        TextView esito = new TextView(this);
-        esito.setTextSize(14);
-        esito.setPadding(0, dp(12), 0, 0);
-        f.addView(esito);
+        TextView esito = esito(f);
         EditText[] campi = {nome, no, ne, lam, tref, tni, bo, be, beta};
 
         Runnable anteprima = () -> {
@@ -574,26 +919,10 @@ public class MainActivity extends Activity {
                 esito.setTextColor(AVVISO);
             }
         };
-        for (EditText e : campi)
-            e.addTextChangedListener(new TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-                @Override public void afterTextChanged(Editable s) { anteprima.run(); }
-            });
-        anteprima.run();
+        osserva(campi, anteprima);
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(f);
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(esistente ? t("Modifica materiale", "Edit material") : t("Nuovo materiale", "New material"))
-                .setView(sv)
-                .setPositiveButton(t("Salva", "Save"), null)
-                .setNegativeButton(t("Annulla", "Cancel"), null);
-        if (esistente) b.setNeutralButton(t("Elimina", "Delete"), null);
-        AlertDialog d = b.create();
-        d.setOnShowListener(x -> {
-            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                try {
+        finestraEditor(f, esistente ? t("Modifica materiale", "Edit material") : t("Nuovo materiale", "New material"),
+                esistente, esito, () -> {
                     Fisica.Materiale m = leggiCampi(campi, false);
                     if (nomeOccupato(m.nome, esistente ? base : null))
                         throw new IllegalArgumentException(t("Esiste già un materiale con questo nome", "A material with this name already exists"));
@@ -601,27 +930,12 @@ public class MainActivity extends Activity {
                     salvaMateriali();
                     riempiMateriali(m.nome);
                     aggiornaTutto();
-                    d.dismiss();
-                } catch (IllegalArgumentException e) {
-                    esito.setText(pedici(e.getMessage()));
-                    esito.setTextColor(AVVISO);
-                }
-            });
-            if (esistente)
-                d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
-                    new AlertDialog.Builder(this)
-                        .setMessage(String.format(t("Eliminare «%s»?", "Delete “%s”?"), base.nome))
-                        .setPositiveButton(t("Elimina", "Delete"), (z, w) -> {
-                            utente.remove(base);
-                            salvaMateriali();
-                            riempiMateriali(null);
-                            aggiornaTutto();
-                            d.dismiss();
-                        })
-                        .setNegativeButton(t("Annulla", "Cancel"), null)
-                        .show());
-        });
-        d.show();
+                }, () -> {
+                    utente.remove(base);
+                    salvaMateriali();
+                    riempiMateriali(null);
+                    aggiornaTutto();
+                }, base.nome);
     }
 
     private Fisica.Materiale leggiCampi(EditText[] c, boolean anteprima) {
@@ -632,6 +946,169 @@ public class MainActivity extends Activity {
         Integer p = m.problema();
         if (p != null) throw new IllegalArgumentException(problemi()[p]);
         return m;
+    }
+
+    // ------------------------------------------------------------------ solidi dell'utente
+
+    private void caricaSolidi() {
+        solidiUtente.clear();
+        String s = prefs.getString("solidi", "");
+        if (s.isEmpty()) return;
+        try {
+            solidiUtente.addAll(Libreria.leggiSolidi(s));
+        } catch (JSONException | RuntimeException ignorata) {
+            // dati salvati illeggibili: si riparte senza solidi personalizzati
+        }
+    }
+
+    private void salvaSolidi() {
+        try {
+            prefs.edit().putString("solidi", Libreria.jsonSolidi(solidiUtente)).apply();
+        } catch (JSONException e) {
+            avviso(e.getMessage());
+        }
+    }
+
+    private boolean nomeSolidoOccupato(String nome, Fisica.Solido escluso) {
+        for (Fisica.Solido s : Fisica.SOLIDI)
+            if (s.nome.equalsIgnoreCase(nome) || s.nomeEn.equalsIgnoreCase(nome)) return true;
+        for (Fisica.Solido s : solidiUtente)
+            if (s != escluso && s.nome.equalsIgnoreCase(nome)) return true;
+        return false;
+    }
+
+    /** Come apriEditor, per un cristallo o film solido: indici a una lunghezza d'onda, dispersione, spessore tipico. */
+    private void apriEditorSolido(Fisica.Solido base, boolean esistente) {
+        LinearLayout f = colonna();
+        f.setPadding(dp(22), dp(4), dp(22), dp(8));
+        EditText nome = campo(f, t("Nome", "Name"), esistente ? base.nome : "", false);
+        nome.setHint(t("es. Film del laboratorio", "e.g. Lab film"));
+        double[] n = base.indici(0.5893, 25);
+        double lamRef = esistente ? base.lamRefUm * 1000 : 589.3;
+        if (esistente) n = new double[]{base.no, base.ne};
+        EditText no = campo(f, t("n_o (indice ordinario)", "n_o (ordinary index)"), testoNum(Math.round(n[0] * 1e5) / 1e5), true);
+        EditText ne = campo(f, t("n_e (indice straordinario)", "n_e (extraordinary index)"), testoNum(Math.round(n[1] * 1e5) / 1e5), true);
+        EditText lam = campo(f, t("Lunghezza d'onda a cui valgono n_o e n_e (nm)", "Wavelength of n_o and n_e (nm)"),
+                testoNum(lamRef), true);
+        EditText sp = campo(f, t("Spessore tipico (µm)", "Typical thickness (µm)"), testoNum(base.spessoreTipicoUm), true);
+        f.addView(titoletto(t("Avanzate: se non le conosci, lascia questi valori",
+                "Advanced: if you don't know them, keep these values")));
+        double bo = esistente || base.bo != 0 ? base.bo : 0.006, be = esistente || base.be != 0 ? base.be : 0.006;
+        EditText cbo = campo(f, t("Dispersione di Cauchy B_o (µm²)", "Cauchy dispersion B_o (µm²)"), testoNum(bo), true);
+        EditText cbe = campo(f, t("Dispersione di Cauchy B_e (µm²)", "Cauchy dispersion B_e (µm²)"), testoNum(be), true);
+        TextView esito = esito(f);
+        EditText[] campi = {nome, no, ne, lam, sp, cbo, cbe};
+
+        Runnable anteprima = () -> {
+            try {
+                Fisica.Solido s = leggiSolido(campi, true);
+                double[] k = s.indici(0.55, 25);
+                esito.setText(String.format(loc(), t("Δn = %+.4f a 550 nm", "Δn = %+.4f at 550 nm"), k[1] - k[0]));
+                esito.setTextColor(TENUE);
+            } catch (IllegalArgumentException e) {
+                esito.setText(pedici(e.getMessage()));
+                esito.setTextColor(AVVISO);
+            }
+        };
+        osserva(campi, anteprima);
+
+        finestraEditor(f, esistente ? t("Modifica materiale solido", "Edit solid material")
+                        : t("Nuovo materiale solido", "New solid material"), esistente, esito, () -> {
+                    Fisica.Solido s = leggiSolido(campi, false);
+                    if (nomeSolidoOccupato(s.nome, esistente ? base : null))
+                        throw new IllegalArgumentException(t("Esiste già un materiale con questo nome", "A material with this name already exists"));
+                    if (esistente) solidiUtente.set(solidiUtente.indexOf(base), s); else solidiUtente.add(s);
+                    salvaSolidi();
+                    riempiSolidi(s.nome);
+                    sceltoSolido(indiceSolido);
+                    aggiornaTutto();
+                }, () -> {
+                    solidiUtente.remove(base);
+                    salvaSolidi();
+                    riempiSolidi(null);
+                    aggiornaTutto();
+                }, base.nome);
+    }
+
+    private Fisica.Solido leggiSolido(EditText[] c, boolean anteprima) {
+        String nome = c[0].getText().toString().trim();
+        if (anteprima && nome.isEmpty()) nome = "?";
+        double sp = numero(c[4], t("spessore", "thickness"));
+        if (!(sp > 0 && sp <= 10000)) throw new IllegalArgumentException(t("Lo spessore deve essere tra 0 e 10000 µm",
+                "The thickness must be between 0 and 10000 µm"));
+        Fisica.Solido s = new Fisica.Solido(nome, nome, sp, numero(c[1], "n_o"), numero(c[2], "n_e"),
+                numero(c[5], "B_o"), numero(c[6], "B_e"), numero(c[3], "λ") / 1000);
+        Integer p = s.problema();
+        if (p != null) {
+            String[] msg = problemi();
+            throw new IllegalArgumentException(p == 1 ? t("n_o e n_e devono essere tra 1 e 4", "n_o and n_e must be between 1 and 4") : msg[p]);
+        }
+        return s;
+    }
+
+    // ------------------------------------------------------------------ pezzi comuni degli editor
+
+    interface Azione { void fai(); }
+
+    private TextView titoletto(String s) {
+        TextView av = etichetta(s);
+        av.setTypeface(Typeface.DEFAULT_BOLD);
+        av.setPadding(0, dp(16), 0, 0);
+        return av;
+    }
+
+    private TextView esito(LinearLayout f) {
+        TextView esito = new TextView(this);
+        esito.setTextSize(14);
+        esito.setPadding(0, dp(12), 0, 0);
+        f.addView(esito);
+        return esito;
+    }
+
+    private void osserva(EditText[] campi, Runnable anteprima) {
+        for (EditText e : campi)
+            e.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void afterTextChanged(Editable s) { anteprima.run(); }
+            });
+        anteprima.run();
+    }
+
+    /** Finestra con Salva / Annulla (e Elimina per un materiale esistente); salva può lanciare IllegalArgumentException. */
+    private void finestraEditor(LinearLayout f, String titolo, boolean esistente, TextView esito, Azione salva,
+                                Azione elimina, String nome) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(f);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(titolo)
+                .setView(sv)
+                .setPositiveButton(t("Salva", "Save"), null)
+                .setNegativeButton(t("Annulla", "Cancel"), null);
+        if (esistente) b.setNeutralButton(t("Elimina", "Delete"), null);
+        AlertDialog d = b.create();
+        d.setOnShowListener(x -> {
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                try {
+                    salva.fai();
+                    d.dismiss();
+                } catch (IllegalArgumentException e) {
+                    esito.setText(pedici(e.getMessage()));
+                    esito.setTextColor(AVVISO);
+                }
+            });
+            if (esistente)
+                d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                    new AlertDialog.Builder(this)
+                        .setMessage(String.format(t("Eliminare «%s»?", "Delete “%s”?"), nome))
+                        .setPositiveButton(t("Elimina", "Delete"), (z, w) -> {
+                            elimina.fai();
+                            d.dismiss();
+                        })
+                        .setNegativeButton(t("Annulla", "Cancel"), null)
+                        .show());
+        });
+        d.show();
     }
 
     private double numero(EditText e, String campo) {
@@ -663,6 +1140,8 @@ public class MainActivity extends Activity {
         f.addView(e);
         return e;
     }
+
+    // ------------------------------------------------------------------ import / export dei cristalli liquidi
 
     private void importa() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -745,21 +1224,25 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ comune
 
     private void aggiornaTutto() {
-        if (pannelloCella == null) return;
+        if (pannelloInverso == null) return;
         String s = String.format(loc(), t("Temperatura: %.1f °C", "Temperature: %.1f °C"), temperatura);
         if (!materiale.nematico(temperatura))
             s += String.format(loc(), t("  — isotropo (T_NI = %.1f °C)", "  — isotropic (T_NI = %.1f °C)"), materiale.tni);
         etTemperatura.setText(pedici(s));
         etTemperatura.setTextColor(materiale.nematico(temperatura) ? TENUE : AVVISO);
-        if (coloreSorgente != null) {
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(spCella.colore(uni(spCella.size())));
-            g.setCornerRadius(dp(6));
-            g.setStroke(dp(1), Color.parseColor("#4a4a4a"));
-            coloreSorgente.setBackground(g);
-        }
+        if (coloreSorgente != null) coloreSorgente.setBackground(riquadro(spCella.colore(uni(spCella.size())), 6));
         aggiornaCella();
         programmaGoccia();
+        aggiornaSolidi();
+        aggiornaInverso();
+    }
+
+    private GradientDrawable riquadro(int colore, int raggio) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(colore);
+        g.setCornerRadius(dp(raggio));
+        g.setStroke(dp(1), Color.parseColor("#4a4a4a"));
+        return g;
     }
 
     private static double[] uni(int n) {
@@ -779,11 +1262,25 @@ public class MainActivity extends Activity {
                 .replace("B_o", "B<sub><small>o</small></sub>").replace("B_e", "B<sub><small>e</small></sub>");
     }
 
-    private void mostraScheda(boolean celle) {
-        pannelloCella.setVisibility(celle ? View.VISIBLE : View.GONE);
-        pannelloGoccia.setVisibility(celle ? View.GONE : View.VISIBLE);
-        stileScheda(tabCella, celle);
-        stileScheda(tabGoccia, !celle);
+    private void mostraScheda(int k) {
+        scheda = k;
+        LinearLayout[] pannelli = {pannelloCella, pannelloGoccia, pannelloSolidi, pannelloInverso};
+        for (int i = 0; i < 4; i++) {
+            pannelli[i].setVisibility(i == k ? View.VISIBLE : View.GONE);
+            stileScheda(tabs[i], i == k);
+        }
+        bloccoLC.setVisibility(k == SOLIDI ? View.GONE : View.VISIBLE);
+        aggiornaTutto();
+    }
+
+    private Button bottoneModifica(View.OnClickListener azione) {
+        Button modifica = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        modifica.setText("✎");
+        modifica.setTextSize(22);
+        modifica.setTextColor(TESTO);
+        modifica.setContentDescription(t("Modifica o copia il materiale", "Edit or copy the material"));
+        modifica.setOnClickListener(azione);
+        return modifica;
     }
 
     /** Barra del titolo disegnata dall'app, con il menu. */
@@ -805,8 +1302,8 @@ public class MainActivity extends Activity {
         menu.setContentDescription("Menu");
         menu.setOnClickListener(v -> {
             PopupMenu pm = new PopupMenu(this, v);
-            pm.getMenu().add(0, 3, 0, t("Importa materiali…", "Import materials…"));
-            pm.getMenu().add(0, 4, 1, t("Esporta materiali…", "Export materials…"));
+            pm.getMenu().add(0, 3, 0, t("Importa cristalli liquidi…", "Import liquid crystals…"));
+            pm.getMenu().add(0, 4, 1, t("Esporta cristalli liquidi…", "Export liquid crystals…"));
             pm.getMenu().add(0, 5, 2, en ? "Lingua: italiano" : "Language: English");
             pm.getMenu().add(0, 1, 3, t("Guida", "Guide"));
             pm.getMenu().add(0, 2, 4, t("Informazioni", "About"));
@@ -836,36 +1333,62 @@ public class MainActivity extends Activity {
         if (en) return
             "<b>Cell</b><br>A liquid crystal layer between two glass plates, seen between two polarizers. "
             + "Choose material, temperature and thickness: the square shows the interference colour, the numbers give "
-            + "indices, birefringence Δn, retardation Γ = Δn·d and transmission at 550 nm. The wedge shows the colours "
-            + "for thicknesses from 0 to 20 µm (Michel-Lévy chart), the graph the transmitted spectrum.<br><br>"
+            + "indices, birefringence Δn, retardation Γ = Δn·d, order and transmission at the calculation wavelength λ "
+            + "(see Microscope). The wedge shows the colours for thicknesses from 0 to 20 µm (Michel-Lévy chart), the "
+            + "graph the transmitted spectrum.<br><br>"
             + "With crossed polarizers the contrast is highest with the director at 45°; at 0° or 90° "
             + "the cell looks black. Twist rotates the director across the thickness (90° = TN cell); "
             + "the field tilt simulates an applied voltage that lifts the director. T_tot is the fraction of the "
             + "source light that gets through, over the whole spectrum and weighted by the sensitivity of the eye.<br><br>"
             + "<b>Droplet</b><br>A nematic droplet in an isotropic liquid. The radial, pre-radial, bipolar and escaped "
             + "radial configurations give the typical patterns (Maltese cross, etc.). Rotate the stage to see how the "
-            + "pattern changes. The image is computed with the Jones method on " + STRATI_GOCCIA + " layers per pixel.<br><br>"
-            + "<b>Microscope</b><br>These settings apply to both cell and droplet. <i>Light source</i>: ideal white, "
+            + "pattern changes. The image is computed with the Jones method on " + STRATI_GOCCIA + " layers per pixel. "
+            + "With the λ plate the quadrants turn blue and yellow: their position tells radial from tangential.<br><br>"
+            + "<b>Solids</b><br>Uniaxial crystals (quartz, calcite, sapphire, MgF₂, LiNbO₃, KDP, rutile, ice, apatite, "
+            + "zircon, tourmaline) and sheets or films that behave like them (mica, gypsum, stretched PET, cellophane, "
+            + "adhesive tape), with their dispersion; temperature does not matter here. Choosing a material sets its "
+            + "typical thickness (30 µm = petrographic thin section). The optic axis can be turned in the plane and "
+            + "tilted out of it: at 0° Δn is the largest, at 90° the axis is along the light and the crystal stays "
+            + "dark. Δn has its sign (positive or negative crystal); Δn' is the effective value with the tilted axis. "
+            + "«＋ New solid material…» adds your own, with n_o and n_e at one wavelength. The values of minerals, "
+            + "sheets and films are indicative.<br><br>"
+            + "<b>From colour</b><br>The inverse calculation. The chart shows every colour a birefringent sample "
+            + "can give with the microscope as it is set (source, filter, analyzer angle, plate), with its slow axis "
+            + "at 45°: each row is one order, one λ long. Tap the colour you see: you get the retardation Γ, the "
+            + "thickness for the chosen material (d = Γ/Δn) and the birefringence for the known thickness you set "
+            + "(Δn = Γ/d). The same colour comes back in other orders, especially the pale ones: the app lists the "
+            + "other retardations with a similar colour (circles on the chart). To decide, count the fringes from "
+            + "a black edge, or insert the λ plate and see whether the colour rises or falls.<br><br>"
+            + "<b>Microscope</b><br>These settings apply to every tab. <i>Light source</i>: ideal white, "
             + "halogen (warm), a black body with the colour temperature you choose, warm or cool white LEDs, blue, green "
             + "or red LEDs, or a sodium lamp. The <i>emitted band</i> works like a band-pass filter: the two sliders set "
-            + "the shortest and longest wavelength that reach the sample. The small square shows the colour of the light. "
-            + "<i>Angle between polarizer and analyzer</i>: 90° = crossed, 0° = parallel, any value in between "
-            + "(e.g. 15° or 30°); the director angle and the stage rotation are measured from the polarizer. "
-            + "<i>No sample</i> shows the light through the polarizers alone (Malus' law, T = cos²).<br><br>"
-            + "Above the clearing point T_NI the material becomes isotropic and the birefringence disappears. "
+            + "the shortest and longest wavelength that reach the sample. The small square shows the colour of the light.<br>"
+            + "<i>Calculation λ</i>: the wavelength of n_o, n_e, Δn, Γ, order, T and d(λ/2). Automatically it is 550 nm "
+            + "(the usual reference) when the light is broad, and the centre of the light when it is nearly "
+            + "monochromatic (coloured LEDs, sodium, narrow filter) or the filter excludes 550 nm. You can also set it "
+            + "by hand, e.g. 633 nm to compare with a He-Ne laser measurement. Colours always use the whole spectrum.<br>"
+            + "<i>Angle between polarizer and analyzer</i>: 90° = crossed, 0° = parallel, any value in between; the "
+            + "director angle and the stage rotation are measured from the polarizer.<br>"
+            + "<i>Compensator plate</i>, between sample and analyzer: the λ plate (first-order red, 550 nm, magenta "
+            + "background), the λ/4 plate (137 nm) or a quartz wedge with adjustable retardation. With the slow axis "
+            + "of the plate parallel to that of the sample the retardations add (colours go up the chart), crossed they "
+            + "subtract: this is how the sign of the birefringence and the slow axis are found.<br>"
+            + "<i>No sample</i> shows the light through the polarizers (and the plate) alone (Malus' law, T = cos²).<br><br>"
+            + "Above the clearing point T_NI a liquid crystal becomes isotropic and the birefringence disappears. "
             + "The temperature goes from " + (int) T_MIN + " to " + (int) T_MAX + " °C.<br><br>"
-            + "<b>Your own materials</b><br>Choose «＋ New material…» in the list, or tap ✎ to start from the material "
-            + "you are using. Enter n_o and n_e with the wavelength and temperature at which they were measured "
+            + "<b>Your own liquid crystals</b><br>Choose «＋ New material…» in the list, or tap ✎ to start from the "
+            + "material you are using. Enter n_o and n_e with the wavelength and temperature at which they were measured "
             + "(data sheet or your measurements) and the clearing point T_NI. The advanced values are the Cauchy "
             + "dispersion coefficients and the Haller exponent β: keep them if you don't know them. "
             + "Materials are saved on the phone; ✎ on one of yours edits or deletes it.<br><br>"
-            + "With ⋮ › Export / Import materials you can save them to a file and load them on another phone "
+            + "With ⋮ › Export / Import liquid crystals you can save them to a file and load them on another phone "
             + "or in LC Optics Studio for Windows (same format).";
         return
             "<b>Cella</b><br>Uno strato di cristallo liquido tra due vetri, visto tra due polarizzatori. "
             + "Scegli materiale, temperatura e spessore: il quadrato mostra il colore di interferenza, i numeri danno "
-            + "indici, birifrangenza Δn, ritardo Γ = Δn·d e trasmissione a 550 nm. Il cuneo mostra i colori "
-            + "per spessori da 0 a 20 µm (scala di Michel-Lévy), il grafico lo spettro trasmesso.<br><br>"
+            + "indici, birifrangenza Δn, ritardo Γ = Δn·d, ordine e trasmissione alla lunghezza d'onda di calcolo λ "
+            + "(vedi Microscopio). Il cuneo mostra i colori per spessori da 0 a 20 µm (scala di Michel-Lévy), il "
+            + "grafico lo spettro trasmesso.<br><br>"
             + "Con i polarizzatori incrociati il massimo contrasto si ha con il direttore a 45°; a 0° o 90° "
             + "la cella appare nera. Il twist ruota il direttore attraverso lo spessore (90° = cella TN); "
             + "l'inclinazione da campo simula una tensione applicata che solleva il direttore. T_tot è la frazione "
@@ -873,23 +1396,49 @@ public class MainActivity extends Activity {
             + "<b>Goccia</b><br>Una goccia di nematico in un liquido isotropo. Le configurazioni radiale, pre-radiale, "
             + "bipolare e radiale con escape danno le figure tipiche (croce di Malta, ecc.). Ruota il tavolino per "
             + "vedere come cambia la figura. L'immagine è calcolata con il metodo di Jones su " + STRATI_GOCCIA
-            + " strati per pixel.<br><br>"
-            + "<b>Microscopio</b><br>Queste impostazioni valgono sia per la cella sia per la goccia. <i>Sorgente "
+            + " strati per pixel. Con la lamina λ i quadranti diventano blu e gialli: la loro posizione distingue "
+            + "la configurazione radiale da quella tangenziale.<br><br>"
+            + "<b>Solidi</b><br>Cristalli uniassici (quarzo, calcite, zaffiro, MgF₂, LiNbO₃, KDP, rutilo, ghiaccio, "
+            + "apatite, zircone, tormalina) e lamine o film che si comportano come tali (mica, gesso, PET stirato, "
+            + "cellofan, nastro adesivo), con la loro dispersione; qui la temperatura non conta. Scegliendo un "
+            + "materiale lo spessore va al valore tipico (30 µm = sezione sottile da petrografia). L'asse ottico si "
+            + "può ruotare nel piano e inclinare fuori dal piano: a 0° Δn è massima, a 90° l'asse è lungo la luce e "
+            + "il cristallo resta scuro. Δn ha il segno (cristallo positivo o negativo); Δn' è il valore efficace con "
+            + "l'asse inclinato. «＋ Nuovo materiale solido…» aggiunge i tuoi, con n_o e n_e a una lunghezza d'onda. "
+            + "I valori di minerali, lamine e film sono indicativi.<br><br>"
+            + "<b>Dal colore</b><br>Il calcolo inverso. La scala mostra tutti i colori che può dare un campione "
+            + "birifrangente con il microscopio così come è impostato (sorgente, filtro, angolo dell'analizzatore, "
+            + "lamina), con l'asse lento a 45°: ogni riga è un ordine, lunga una λ. Tocca il colore che vedi: ottieni "
+            + "il ritardo Γ, lo spessore per il materiale scelto (d = Γ/Δn) e la birifrangenza per lo spessore noto "
+            + "che imposti (Δn = Γ/d). Lo stesso colore ritorna in altri ordini, soprattutto quelli pallidi: l'app "
+            + "elenca gli altri ritardi con un colore simile (cerchietti sulla scala). Per decidere conta le frange "
+            + "da un bordo nero, oppure inserisci la lamina λ e guarda se il colore sale o scende.<br><br>"
+            + "<b>Microscopio</b><br>Queste impostazioni valgono per tutte le schede. <i>Sorgente "
             + "luminosa</i>: bianca ideale, alogena (calda), corpo nero con la temperatura di colore che vuoi, LED bianco "
             + "caldo o freddo, LED blu, verde o rosso, lampada al sodio. La <i>banda emessa</i> funziona come un filtro "
             + "passa-banda: i due cursori fissano la lunghezza d'onda minima e massima che arrivano al campione. Il "
-            + "quadratino mostra il colore della luce. <i>Angolo tra polarizzatore e analizzatore</i>: 90° = incrociati, "
-            + "0° = paralleli, e qualsiasi valore intermedio (per esempio 15° o 30°); l'angolo del direttore e la "
-            + "rotazione del tavolino sono misurati rispetto al polarizzatore. <i>Senza campione</i> mostra la luce che "
-            + "attraversa solo i polarizzatori (legge di Malus, T = cos²).<br><br>"
-            + "Sopra la temperatura di transizione T_NI il materiale diventa isotropo e la birifrangenza scompare. "
-            + "La temperatura va da " + (int) T_MIN + " a " + (int) T_MAX + " °C.<br><br>"
-            + "<b>I tuoi materiali</b><br>Scegli «＋ Nuovo materiale…» nell'elenco, oppure tocca ✎ per partire dal "
-            + "materiale che stai usando. Inserisci n_o e n_e con la lunghezza d'onda e la temperatura a cui sono "
+            + "quadratino mostra il colore della luce.<br>"
+            + "<i>λ di calcolo</i>: la lunghezza d'onda di n_o, n_e, Δn, Γ, ordine, T e d(λ/2). In automatico è 550 nm "
+            + "(il riferimento usuale) quando la luce ha uno spettro largo, e il centro della luce quando è quasi "
+            + "monocromatica (LED colorati, sodio, filtro stretto) o il filtro esclude i 550 nm. Si può anche "
+            + "scegliere a mano, per esempio 633 nm per confrontare con una misura al laser He-Ne. I colori usano "
+            + "sempre tutto lo spettro.<br>"
+            + "<i>Angolo tra polarizzatore e analizzatore</i>: 90° = incrociati, 0° = paralleli, e qualsiasi valore "
+            + "intermedio; l'angolo del direttore e la rotazione del tavolino sono misurati rispetto al polarizzatore.<br>"
+            + "<i>Lamina compensatrice</i>, tra campione e analizzatore: la lamina λ (rosso di primo ordine, 550 nm, "
+            + "fondo magenta), la lamina λ/4 (137 nm) o un cuneo di quarzo con ritardo regolabile. Con l'asse lento "
+            + "della lamina parallelo a quello del campione i ritardi si sommano (i colori salgono nella scala), "
+            + "incrociati si sottraggono: così si trovano il segno della birifrangenza e l'asse lento.<br>"
+            + "<i>Senza campione</i> mostra la luce che attraversa solo i polarizzatori (e la lamina): legge di Malus, "
+            + "T = cos².<br><br>"
+            + "Sopra la temperatura di transizione T_NI un cristallo liquido diventa isotropo e la birifrangenza "
+            + "scompare. La temperatura va da " + (int) T_MIN + " a " + (int) T_MAX + " °C.<br><br>"
+            + "<b>I tuoi cristalli liquidi</b><br>Scegli «＋ Nuovo materiale…» nell'elenco, oppure tocca ✎ per partire "
+            + "dal materiale che stai usando. Inserisci n_o e n_e con la lunghezza d'onda e la temperatura a cui sono "
             + "stati misurati (scheda del fornitore o misure tue) e la temperatura di transizione T_NI. I valori "
             + "avanzati sono i coefficienti di dispersione di Cauchy e l'esponente di Haller β: se non li conosci, "
             + "lasciali così. I materiali restano salvati nel telefono; ✎ su uno dei tuoi lo modifica o lo elimina.<br><br>"
-            + "Con ⋮ › Esporta / Importa materiali li salvi in un file e li carichi su un altro telefono o in "
+            + "Con ⋮ › Esporta / Importa cristalli liquidi li salvi in un file e li carichi su un altro telefono o in "
             + "LC Optics Studio per Windows (stesso formato).";
     }
 
@@ -897,10 +1446,12 @@ public class MainActivity extends Activity {
         return "<b>LC Optics Pocket " + VERSIONE + "</b><br>"
             + t("Versione tascabile di LC Optics Studio.", "Pocket version of LC Optics Studio.") + "<br>"
             + t("Sviluppata da Lorenzo Fiorentini, 2026.", "Developed by Lorenzo Fiorentini, 2026.") + "<br><br>"
-            + t("Indici con dispersione di Cauchy e legge di Haller, propagazione con le matrici di Jones, colori "
-                + "con le funzioni CIE 1931. I valori dei materiali predefiniti sono indicativi.",
-                "Indices with Cauchy dispersion and Haller's law, propagation with Jones matrices, colours "
-                + "with the CIE 1931 functions. The preset material values are indicative.") + "<br><br>"
+            + t("Indici con dispersione di Cauchy e legge di Haller per i cristalli liquidi, formule di Sellmeier per "
+                + "i cristalli solidi, propagazione con le matrici di Jones, colori con le funzioni CIE 1931. I valori "
+                + "dei materiali predefiniti sono indicativi.",
+                "Indices with Cauchy dispersion and Haller's law for liquid crystals, Sellmeier formulas for solid "
+                + "crystals, propagation with Jones matrices, colours with the CIE 1931 functions. The preset material "
+                + "values are indicative.") + "<br><br>"
             + t("Versione per PC: ", "PC version: ") + "github.com/CAMMELLO98/LCOpticsStudio";
     }
 
@@ -999,7 +1550,7 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(testo);
         b.setAllCaps(false);
-        b.setTextSize(16);
+        b.setTextSize(15);
         return b;
     }
 
@@ -1020,6 +1571,109 @@ public class MainActivity extends Activity {
             super.onMeasure(w, w);
             int lato = getMeasuredWidth();
             setMeasuredDimension(lato, lato);
+        }
+    }
+
+    /**
+     * Scala dei colori del calcolo inverso: una riga per ordine, con l'etichetta a sinistra. Si tocca (o si
+     * trascina il dito) per scegliere un colore; la scelta ha un riquadro bianco, i colori simili un cerchietto.
+     */
+    static class TavolaColori extends View {
+        interface SuScelta { void scelto(int indice); }
+
+        SuScelta ascolta;
+        private Bitmap bmp;
+        private int righe = 1, colonne = 1, scelto = -1;
+        private int[] alternative = new int[0];
+        private String[] etichette = new String[0];
+        private final Paint pixel = new Paint(), testo = new Paint(Paint.ANTI_ALIAS_FLAG),
+                segno = new Paint(Paint.ANTI_ALIAS_FLAG), ombra = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float d;
+
+        TavolaColori(Context c) {
+            super(c);
+            d = c.getResources().getDisplayMetrics().density;
+            pixel.setFilterBitmap(false);
+            testo.setColor(TENUE);
+            testo.setTextSize(12 * d);
+            segno.setColor(Color.WHITE);
+            segno.setStyle(Paint.Style.STROKE);
+            segno.setStrokeWidth(2.5f * d);
+            ombra.setColor(Color.BLACK);
+            ombra.setStyle(Paint.Style.STROKE);
+            ombra.setStrokeWidth(4.5f * d);
+        }
+
+        void imposta(int[] colori, int righe, int colonne, String[] etichette) {
+            this.righe = righe; this.colonne = colonne; this.etichette = etichette;
+            bmp = Bitmap.createBitmap(colori, colonne, righe, Bitmap.Config.ARGB_8888);
+            requestLayout();
+            invalidate();
+        }
+
+        void segna(int scelto, int[] alternative) {
+            this.scelto = scelto;
+            this.alternative = alternative;
+            invalidate();
+        }
+
+        private float altezzaRiga() { return 34 * d; }
+        private float spazio() { return 6 * d; }
+        private float x0() { return 34 * d; }
+        private float x1() { return getWidth() - 4 * d; }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            int larghezza = MeasureSpec.getSize(w);
+            setMeasuredDimension(larghezza, (int) Math.ceil(righe * (altezzaRiga() + spazio())));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (bmp == null) return;
+            float h = altezzaRiga(), s = spazio(), x0 = x0(), x1 = x1();
+            for (int r = 0; r < righe; r++) {
+                float y = r * (h + s);
+                c.drawBitmap(bmp, new Rect(0, r, colonne, r + 1), new RectF(x0, y, x1, y + h), pixel);
+                if (r < etichette.length) c.drawText(etichette[r], 2 * d, y + h / 2 + 4 * d, testo);
+            }
+            for (int a : alternative) {
+                float[] p = centro(a);
+                c.drawCircle(p[0], p[1], 7 * d, ombra);
+                c.drawCircle(p[0], p[1], 7 * d, segno);
+            }
+            if (scelto >= 0) {
+                float[] p = centro(scelto);
+                RectF q = new RectF(p[0] - 5 * d, p[1] - h / 2 - 2 * d, p[0] + 5 * d, p[1] + h / 2 + 2 * d);
+                c.drawRect(q, ombra);
+                c.drawRect(q, segno);
+            }
+        }
+
+        private float[] centro(int i) {
+            int r = i / colonne, k = i % colonne;
+            float x = x0() + (x1() - x0()) * (k + 0.5f) / colonne;
+            return new float[]{x, r * (altezzaRiga() + spazio()) + altezzaRiga() / 2};
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (bmp == null) return false;
+            int a = e.getActionMasked();
+            if (a != MotionEvent.ACTION_DOWN && a != MotionEvent.ACTION_MOVE && a != MotionEvent.ACTION_UP) return false;
+            if (a == MotionEvent.ACTION_DOWN) getParent().requestDisallowInterceptTouchEvent(true);
+            int r = (int) (e.getY() / (altezzaRiga() + spazio()));
+            r = Math.max(0, Math.min(righe - 1, r));
+            int k = (int) ((e.getX() - x0()) / (x1() - x0()) * colonne);
+            k = Math.max(0, Math.min(colonne - 1, k));
+            if (ascolta != null) ascolta.scelto(r * colonne + k);
+            if (a == MotionEvent.ACTION_UP) performClick();
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            return super.performClick();
         }
     }
 

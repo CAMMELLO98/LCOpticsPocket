@@ -66,4 +66,35 @@ final class Libreria {
     static Fisica.Materiale conNome(Fisica.Materiale m, String nome) {
         return new Fisica.Materiale(nome, m.no, m.ne, m.tni, m.bo, m.be, m.lamRefUm, m.tRefC, m.beta);
     }
+
+    /** Solidi aggiunti dall'utente (salvati solo nel telefono). */
+    static String jsonSolidi(List<Fisica.Solido> solidi) throws JSONException {
+        JSONArray a = new JSONArray();
+        for (Fisica.Solido s : solidi) {
+            JSONObject o = new JSONObject();
+            o.put("name", s.nome);
+            o.put("n_o", s.no);
+            o.put("n_e", s.ne);
+            o.put("lambda_ref_nm", Math.round(s.lamRefUm * 1e6) / 1000.0);
+            o.put("b_o", s.bo);
+            o.put("b_e", s.be);
+            o.put("thickness_um", s.spessoreTipicoUm);
+            a.put(o);
+        }
+        return a.toString();
+    }
+
+    static List<Fisica.Solido> leggiSolidi(String testo) throws JSONException {
+        JSONArray a = new JSONArray(testo);
+        List<Fisica.Solido> l = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            String nome = o.getString("name").trim();
+            Fisica.Solido s = new Fisica.Solido(nome, nome, o.optDouble("thickness_um", 30),
+                    o.getDouble("n_o"), o.getDouble("n_e"), o.optDouble("b_o", 0.006), o.optDouble("b_e", 0.006),
+                    o.optDouble("lambda_ref_nm", 589.0) / 1000);
+            if (s.problema() == null) l.add(s);
+        }
+        return l;
+    }
 }
