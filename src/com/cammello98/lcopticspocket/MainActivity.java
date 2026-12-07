@@ -27,6 +27,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.method.DigitsKeyListener;
+import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MenuItem;
@@ -66,7 +67,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.3";
+    static final String VERSIONE = "1.3.1";
+    static final String PRIVACY_URL = "https://cammello98.github.io/LCOpticsPocket/privacy.html";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
             ACCENTO = Color.parseColor("#0067c0"), AVVISO = Color.parseColor("#ffb74d");
@@ -1163,6 +1165,15 @@ public class MainActivity extends Activity {
         avvia(i, SALVA_FILE);
     }
 
+    private void apriPrivacy() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)));
+        } catch (ActivityNotFoundException e) {
+            avviso(t("Nessun browser su questo telefono. La privacy policy è su ", "No browser on this phone. The privacy policy is at ")
+                + PRIVACY_URL);
+        }
+    }
+
     private void avvia(Intent i, int codice) {
         try {
             startActivityForResult(i, codice);
@@ -1307,6 +1318,7 @@ public class MainActivity extends Activity {
             pm.getMenu().add(0, 5, 2, en ? "Lingua: italiano" : "Language: English");
             pm.getMenu().add(0, 1, 3, t("Guida", "Guide"));
             pm.getMenu().add(0, 2, 4, t("Informazioni", "About"));
+            pm.getMenu().add(0, 6, 5, "Privacy policy");
             pm.setOnMenuItemClickListener(this::voceMenu);
             pm.show();
         });
@@ -1320,6 +1332,7 @@ public class MainActivity extends Activity {
             case 2: dialogo(t("Informazioni", "About"), info()); break;
             case 3: importa(); break;
             case 4: esporta(); break;
+            case 6: apriPrivacy(); break;
             case 5:
                 prefs.edit().putString("lingua", en ? "it" : "en").apply();
                 recreate();
@@ -1452,13 +1465,16 @@ public class MainActivity extends Activity {
                 "Indices with Cauchy dispersion and Haller's law for liquid crystals, Sellmeier formulas for solid "
                 + "crystals, propagation with Jones matrices, colours with the CIE 1931 functions. The preset material "
                 + "values are indicative.") + "<br><br>"
-            + t("Versione per PC: ", "PC version: ") + "github.com/CAMMELLO98/LCOpticsStudio";
+            + t("Versione per PC: ", "PC version: ") + "github.com/CAMMELLO98/LCOpticsStudio<br><br>"
+            + t("L'app non raccoglie dati e non usa internet. ", "The app collects no data and does not use the internet. ")
+            + "<a href=\"" + PRIVACY_URL + "\">Privacy policy</a>";
     }
 
     private void dialogo(String titolo, String html) {
         TextView tv = new TextView(this);
         tv.setText(Html.fromHtml(html));
         tv.setTextSize(14);
+        tv.setMovementMethod(LinkMovementMethod.getInstance());
         tv.setPadding(dp(20), dp(12), dp(20), dp(12));
         ScrollView s = new ScrollView(this);
         s.addView(tv);

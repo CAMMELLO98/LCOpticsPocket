@@ -24,7 +24,7 @@ Materials: 5CB, E7, MBBA, ZLI-1132 and a low-Δn mixture, from −20 to 150 °C.
 
 **Your own materials**: "＋ New material…" in the list (or ✎ to start from the current one) lets you enter n_o and n_e at the wavelength and temperature where they were measured, the clearing point and, optionally, the Cauchy coefficients and the Haller exponent. They are saved on the phone and can be exported and imported as JSON from the ⋮ menu, in the same format as LC Optics Studio for Windows.
 
-The interface is in English and Italian (it follows the phone language, and can be switched from the ⋮ menu). The app needs no permissions, collects no data and works offline ([privacy policy](https://cammello98.github.io/LCOpticsPocket/privacy.html)).
+The interface is in English and Italian (it follows the phone language, and can be switched from the ⋮ menu). The app needs no permissions, collects no data and works offline ([privacy policy](https://cammello98.github.io/LCOpticsPocket/privacy.html), also linked from the ⋮ menu and the About window).
 
 ## How it works
 
