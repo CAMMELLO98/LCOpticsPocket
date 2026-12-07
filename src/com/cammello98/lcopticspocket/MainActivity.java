@@ -22,6 +22,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.Html;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.method.DigitsKeyListener;
 import android.util.TypedValue;
@@ -59,7 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** LC Optics Pocket: celle e gocce di cristallo liquido al microscopio polarizzatore, in tasca. */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.1";
+    static final String VERSIONE = "1.2";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
             ACCENTO = Color.parseColor("#0067c0"), AVVISO = Color.parseColor("#ffb74d");
@@ -68,6 +69,14 @@ public class MainActivity extends Activity {
     static final int APRI_FILE = 1, SALVA_FILE = 2;
     static final String[] CONF_IT = {"Radiale", "Pre-radiale", "Bipolare", "Radiale con escape"},
             CONF_EN = {"Radial", "Pre-radial", "Bipolar", "Escaped radial"};
+    // stesso ordine delle costanti Fisica.BIANCA ... Fisica.SODIO
+    static final String[] SORGENTI_IT = {"Bianca ideale (spettro piatto)", "Alogena (calda, 3200 K)",
+            "Corpo nero: temperatura di colore a scelta", "LED bianco caldo (~3000 K)", "LED bianco freddo (~6500 K)",
+            "LED blu (460 nm)", "LED verde (525 nm)", "LED rosso (630 nm)", "Lampada al sodio (589 nm)"},
+            SORGENTI_EN = {"Ideal white (flat spectrum)", "Halogen (warm, 3200 K)",
+            "Black body: choose the colour temperature", "Warm white LED (~3000 K)", "Cool white LED (~6500 K)",
+            "Blue LED (460 nm)", "Green LED (525 nm)", "Red LED (630 nm)", "Sodium lamp (589 nm)"};
+    static final double T_COLORE_MIN = 1500, T_COLORE_MAX = 12000, LAMBDA_MIN = 400, LAMBDA_MAX = 700;
 
     private boolean en;                             // interfaccia in inglese
     private SharedPreferences prefs;
@@ -78,12 +87,17 @@ public class MainActivity extends Activity {
     private double temperatura = 25;
     private final Fisica.Cella cella = new Fisica.Cella();
     private final Fisica.Goccia goccia = new Fisica.Goccia();
+    private final Fisica.Sorgente sorgente = new Fisica.Sorgente();
+    private Fisica.Spettro spCella = Fisica.VISIBILE, spGoccia = Fisica.GOCCE;   // pesati con la sorgente
+    private double analizzatoreDeg = 90;
+    private boolean conCampione = true;
 
     private Spinner spinnerMateriali;
     private LinearLayout pannelloCella, pannelloGoccia;
     private Button tabCella, tabGoccia;
     private TextView etTemperatura, numeri, statoGoccia;
-    private View campione;
+    private View campione, coloreSorgente;
+    private LinearLayout rigaTemperaturaColore;
     private ImageView cuneo, immagineGoccia;
     private Grafico grafico;
     private SeekBar barraAsse;
@@ -170,6 +184,7 @@ public class MainActivity extends Activity {
         pannelloGoccia = costruisciGoccia();
         col.addView(pannelloCella);
         col.addView(pannelloGoccia);
+        col.addView(costruisciMicroscopio());
 
         setContentView(radice);
         mostraScheda(schedaCella);
@@ -223,7 +238,8 @@ public class MainActivity extends Activity {
         cuneo.setScaleType(ImageView.ScaleType.FIT_XY);
         p.addView(cuneo, new LinearLayout.LayoutParams(-1, dp(44)));
 
-        p.addView(etichetta(t("Spettro trasmesso (400–700 nm)", "Transmitted spectrum (400–700 nm)")));
+        p.addView(etichetta(t("Spettro 400–700 nm: area = emissione della sorgente, linea = luce trasmessa",
+                "Spectrum 400–700 nm: area = light source emission, line = transmitted light")));
         grafico = new Grafico(this);
         p.addView(grafico, new LinearLayout.LayoutParams(-1, dp(120)));
 
@@ -234,26 +250,31 @@ public class MainActivity extends Activity {
         p.addView(slider("Twist", 180, 0, v -> { cella.twistDeg = v; return v + "°" + (v == 90 ? " (TN)" : ""); }, this::aggiornaCella));
         p.addView(slider(t("Inclinazione da campo elettrico", "Tilt from electric field"), 90, 0,
                 v -> { cella.tiltCampoDeg = v; return v + "°"; }, this::aggiornaCella));
-        p.addView(interruttore(true, b -> { cella.incrociati = b; aggiornaCella(); }));
         return p;
     }
 
     private void aggiornaCella() {
+        cella.analizzatoreDeg = analizzatoreDeg;
+        cella.campione = conCampione;
         double[] r = Fisica.riassunto(cella, materiale, temperatura, 550);
-        int col = Fisica.VISIBILE.colore(Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, Fisica.VISIBILE));
+        double[] tr = Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, spCella);
+        int col = spCella.colore(tr);
         GradientDrawable g = new GradientDrawable();
         g.setColor(col);
         g.setCornerRadius(dp(10));
         g.setStroke(dp(1), Color.parseColor("#4a4a4a"));
         campione.setBackground(g);
         String mezza = Double.isInfinite(r[5]) ? "—" : String.format(loc(), "%.2f µm", r[5]);
-        numeri.setText(String.format(loc(),
-                t("a 550 nm", "at 550 nm") + "\nn_o  %.4f\nn_e  %.4f\nΔn   %.4f\nΓ    %.0f nm\n"
-                        + t("ordine", "order") + " %.2f\nT    %.0f %%\nd(λ/2) %s",
-                r[0], r[1], r[2], r[3], r[4], r[6] * 100, mezza));
+        String tot = String.format(loc(), "T_tot = %.0f %%", spCella.trasmissioneVisiva(tr) * 100);
+        String testo = conCampione
+                ? String.format(loc(), "λ = 550 nm\nn_o = %.4f\nn_e = %.4f\nΔn = %.4f\nΓ = %.0f nm\n"
+                        + t("ordine", "order") + " = %.2f\nT = %.0f %%\nd(λ/2) = %s\n",
+                        r[0], r[1], r[2], r[3], r[4], r[6] * 100, mezza) + tot
+                : t("Senza campione", "No sample") + String.format(loc(), "\nλ = 550 nm\nT = %.0f %%\n", r[6] * 100) + tot;
+        numeri.setText(pedici(testo));
 
         int w = 360;
-        int[] riga = Fisica.cuneo(cella, materiale, temperatura, 0, D_MAX_CUNEO, w);
+        int[] riga = Fisica.cuneo(cella, materiale, temperatura, 0, D_MAX_CUNEO, w, spCella);
         int h = 8;
         int[] px = new int[w * h];
         int marca = (int) Math.round(cella.spessoreUm / D_MAX_CUNEO * (w - 1));
@@ -262,8 +283,97 @@ public class MainActivity extends Activity {
                 px[y * w + x] = Math.abs(x - marca) <= 1 ? Color.WHITE : riga[x];
         cuneo.setImageBitmap(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888));
 
-        Fisica.Spettro fine = new Fisica.Spettro(400, 700, 5);
-        grafico.imposta(fine, Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, fine));
+        Fisica.Spettro fine = new Fisica.Spettro(LAMBDA_MIN, LAMBDA_MAX, 0.5);
+        double[] tf = Fisica.spettroCella(cella, materiale, temperatura, cella.spessoreUm, fine);
+        double[] em = new double[fine.size()];
+        double max = 0;
+        for (int i = 0; i < em.length; i++) { em[i] = sorgente.emissione(fine.lamNm[i]); max = Math.max(max, em[i]); }
+        for (int i = 0; i < em.length; i++) em[i] = max > 0 ? em[i] / max : 0;
+        grafico.imposta(fine.lamNm, tf, em);
+    }
+
+    // ------------------------------------------------------------------ microscopio (comune a cella e goccia)
+
+    private LinearLayout costruisciMicroscopio() {
+        LinearLayout p = colonna();
+        p.setPadding(0, dp(18), 0, 0);
+        TextView titolo = etichetta(t("Microscopio", "Microscope"));
+        titolo.setTextColor(TESTO);
+        titolo.setTextSize(16);
+        titolo.setTypeface(Typeface.DEFAULT_BOLD);
+        p.addView(titolo);
+
+        p.addView(etichetta(t("Sorgente luminosa", "Light source")));
+        LinearLayout riga = new LinearLayout(this);
+        riga.setGravity(Gravity.CENTER_VERTICAL);
+        Spinner ss = spinner(en ? SORGENTI_EN : SORGENTI_IT);
+        riga.addView(ss, new LinearLayout.LayoutParams(0, -2, 1));
+        coloreSorgente = new View(this);
+        coloreSorgente.setContentDescription(t("Colore della sorgente", "Colour of the light source"));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        cp.leftMargin = dp(10);
+        riga.addView(coloreSorgente, cp);
+        p.addView(riga);
+        ss.setOnItemSelectedListener(selezione(i -> {
+            if (i == sorgente.tipo) return;
+            sorgente.tipo = i;
+            aggiornaSorgente();
+        }));
+
+        rigaTemperaturaColore = slider(t("Temperatura di colore", "Colour temperature"),
+                (int) ((T_COLORE_MAX - T_COLORE_MIN) / 100), (int) ((sorgente.temperaturaK - T_COLORE_MIN) / 100),
+                v -> {
+                    sorgente.temperaturaK = T_COLORE_MIN + 100 * v;
+                    return (int) sorgente.temperaturaK + " K" + (sorgente.temperaturaK < 4000 ? t(" (calda)", " (warm)")
+                            : sorgente.temperaturaK > 6000 ? t(" (fredda)", " (cool)") : "");
+                }, this::aggiornaSorgente);
+        rigaTemperaturaColore.setVisibility(View.GONE);
+        p.addView(rigaTemperaturaColore);
+
+        // filtro passa-banda: intervallo di lunghezze d'onda emesse, a passi di 5 nm
+        int passi = (int) ((LAMBDA_MAX - LAMBDA_MIN) / 5);
+        TextView etFiltro = etichetta("");
+        p.addView(etFiltro);
+        SeekBar[] b = new SeekBar[2];
+        Runnable testoFiltro = () -> etFiltro.setText(String.format(loc(),
+                t("Banda emessa (filtro): da %.0f a %.0f nm", "Emitted band (filter): %.0f to %.0f nm"),
+                sorgente.lamMinNm, sorgente.lamMaxNm));
+        b[0] = barra(passi, 0, v -> {
+            sorgente.lamMinNm = LAMBDA_MIN + 5 * v;
+            if (b[1] != null && b[1].getProgress() < v + 1) b[1].setProgress(Math.min(passi, v + 1));
+            testoFiltro.run();
+            aggiornaSorgente();
+        });
+        b[1] = barra(passi, passi, v -> {
+            sorgente.lamMaxNm = LAMBDA_MIN + 5 * v;
+            if (b[0].getProgress() > v - 1) b[0].setProgress(Math.max(0, v - 1));
+            testoFiltro.run();
+            aggiornaSorgente();
+        });
+        b[0].setContentDescription(t("Inizio della banda", "Start of the band"));
+        b[1].setContentDescription(t("Fine della banda", "End of the band"));
+        testoFiltro.run();
+        p.addView(b[0]);
+        p.addView(b[1]);
+
+        p.addView(slider(t("Angolo tra polarizzatore e analizzatore", "Angle between polarizer and analyzer"), 180, 90,
+                v -> {
+                    analizzatoreDeg = v;
+                    return v + "°" + (v == 90 ? t(" (incrociati)", " (crossed)")
+                            : v == 0 || v == 180 ? t(" (paralleli)", " (parallel)") : "");
+                }, this::aggiornaTutto));
+        p.addView(interruttore(t("Senza campione (solo luce e polarizzatori)", "No sample (light and polarizers only)"),
+                false, v -> { conCampione = !v; aggiornaTutto(); }));
+        return p;
+    }
+
+    /** Ricostruisce gli spettri pesati con la sorgente e ricalcola tutto. */
+    private void aggiornaSorgente() {
+        if (rigaTemperaturaColore != null)
+            rigaTemperaturaColore.setVisibility(sorgente.tipo == Fisica.CORPO_NERO ? View.VISIBLE : View.GONE);
+        spCella = Fisica.Spettro.per(sorgente, 31, 10);
+        spGoccia = Fisica.Spettro.per(sorgente, 13, 25);
+        aggiornaTutto();
     }
 
     // ------------------------------------------------------------------ goccia
@@ -295,7 +405,6 @@ public class MainActivity extends Activity {
         p.addView(asse);
         p.addView(slider(t("Rotazione del tavolino", "Stage rotation"), 90, 0,
                 v -> { goccia.rotazioneDeg = v; return v + "°"; }, this::programmaGoccia));
-        p.addView(interruttore(true, b -> { goccia.incrociati = b; programmaGoccia(); }));
         return p;
     }
 
@@ -310,23 +419,29 @@ public class MainActivity extends Activity {
         annulla.set(true);
         final AtomicBoolean mio = new AtomicBoolean();
         annulla = mio;
+        goccia.analizzatoreDeg = analizzatoreDeg;
+        goccia.campione = conCampione;
         final Fisica.Goccia g = copia(goccia);
+        final Fisica.Spettro sp = spGoccia;
         final Fisica.Materiale m = materiale;
         final double tc = temperatura;
         statoGoccia.setText(t("Calcolo in corso…", "Computing…"));
         lavoro.execute(() -> {
             long t0 = System.currentTimeMillis();
-            int[] px = Fisica.goccia(g, m, tc, PIXEL_GOCCIA, STRATI_GOCCIA, 1.15, mio);
+            int[] px = Fisica.goccia(g, m, tc, PIXEL_GOCCIA, STRATI_GOCCIA, 1.15, mio, sp);
             if (px == null) return;
             Bitmap b = Bitmap.createBitmap(px, PIXEL_GOCCIA, PIXEL_GOCCIA, Bitmap.Config.ARGB_8888);
             long ms = System.currentTimeMillis() - t0;
             ui.post(() -> {
                 if (mio.get()) return;
                 immagineGoccia.setImageBitmap(b);
-                statoGoccia.setText(String.format(loc(), t("%s, %.0f µm, %s — calcolata in %.1f s", "%s, %.0f µm, %s — computed in %.1f s"),
-                        (en ? CONF_EN : CONF_IT)[g.configurazione], g.diametroUm,
-                        g.incrociati ? t("polarizzatori incrociati", "crossed polarizers")
-                                : t("polarizzatori paralleli", "parallel polarizers"), ms / 1000.0));
+                int a = (int) Math.round(g.analizzatoreDeg);
+                String pol = String.format(loc(), t("polarizzatori a %d°", "polarizers at %d°"), a)
+                        + (a == 90 ? t(" (incrociati)", " (crossed)") : a == 0 || a == 180 ? t(" (paralleli)", " (parallel)") : "");
+                String cosa = g.campione ? String.format(loc(), "%s, %.0f µm", (en ? CONF_EN : CONF_IT)[g.configurazione], g.diametroUm)
+                        : t("Senza goccia", "No droplet");
+                statoGoccia.setText(String.format(loc(), t("%s, %s — calcolata in %.1f s", "%s, %s — computed in %.1f s"),
+                        cosa, pol, ms / 1000.0));
             });
         });
     }
@@ -334,7 +449,8 @@ public class MainActivity extends Activity {
     private static Fisica.Goccia copia(Fisica.Goccia s) {
         Fisica.Goccia g = new Fisica.Goccia();
         g.configurazione = s.configurazione; g.diametroUm = s.diametroUm; g.assaDeg = s.assaDeg;
-        g.rotazioneDeg = s.rotazioneDeg; g.offsetDifetto = s.offsetDifetto; g.incrociati = s.incrociati;
+        g.rotazioneDeg = s.rotazioneDeg; g.offsetDifetto = s.offsetDifetto;
+        g.analizzatoreDeg = s.analizzatoreDeg; g.campione = s.campione;
         return g;
     }
 
@@ -454,7 +570,7 @@ public class MainActivity extends Activity {
                         n[1] - n[0], m.tRefC));
                 esito.setTextColor(TENUE);
             } catch (IllegalArgumentException e) {
-                esito.setText(e.getMessage());
+                esito.setText(pedici(e.getMessage()));
                 esito.setTextColor(AVVISO);
             }
         };
@@ -487,7 +603,7 @@ public class MainActivity extends Activity {
                     aggiornaTutto();
                     d.dismiss();
                 } catch (IllegalArgumentException e) {
-                    esito.setText(e.getMessage());
+                    esito.setText(pedici(e.getMessage()));
                     esito.setTextColor(AVVISO);
                 }
             });
@@ -536,7 +652,7 @@ public class MainActivity extends Activity {
     }
 
     private EditText campo(LinearLayout f, String titolo, String valore, boolean numerico) {
-        f.addView(etichetta(titolo));
+        f.addView(etichetta(pedici(titolo)));
         EditText e = new EditText(this);
         e.setText(valore);
         e.setSingleLine(true);
@@ -633,10 +749,34 @@ public class MainActivity extends Activity {
         String s = String.format(loc(), t("Temperatura: %.1f °C", "Temperature: %.1f °C"), temperatura);
         if (!materiale.nematico(temperatura))
             s += String.format(loc(), t("  — isotropo (T_NI = %.1f °C)", "  — isotropic (T_NI = %.1f °C)"), materiale.tni);
-        etTemperatura.setText(s);
+        etTemperatura.setText(pedici(s));
         etTemperatura.setTextColor(materiale.nematico(temperatura) ? TENUE : AVVISO);
+        if (coloreSorgente != null) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(spCella.colore(uni(spCella.size())));
+            g.setCornerRadius(dp(6));
+            g.setStroke(dp(1), Color.parseColor("#4a4a4a"));
+            coloreSorgente.setBackground(g);
+        }
         aggiornaCella();
         programmaGoccia();
+    }
+
+    private static double[] uni(int n) {
+        double[] u = new double[n];
+        java.util.Arrays.fill(u, 1);
+        return u;
+    }
+
+    /** Testo semplice in cui n_o, n_e, T_NI, T_tot, B_o e B_e diventano con il pedice. */
+    private static CharSequence pedici(String s) {
+        return Html.fromHtml(sub(TextUtils.htmlEncode(s).replace("\n", "<br>")));
+    }
+
+    private static String sub(String html) {
+        return html.replace("n_o", "n<sub><small>o</small></sub>").replace("n_e", "n<sub><small>e</small></sub>")
+                .replace("T_NI", "T<sub><small>NI</small></sub>").replace("T_tot", "T<sub><small>tot</small></sub>")
+                .replace("B_o", "B<sub><small>o</small></sub>").replace("B_e", "B<sub><small>e</small></sub>");
     }
 
     private void mostraScheda(boolean celle) {
@@ -679,7 +819,7 @@ public class MainActivity extends Activity {
 
     private boolean voceMenu(MenuItem item) {
         switch (item.getItemId()) {
-            case 1: dialogo(t("Guida", "Guide"), guida()); break;
+            case 1: dialogo(t("Guida", "Guide"), sub(guida())); break;
             case 2: dialogo(t("Informazioni", "About"), info()); break;
             case 3: importa(); break;
             case 4: esporta(); break;
@@ -700,10 +840,18 @@ public class MainActivity extends Activity {
             + "for thicknesses from 0 to 20 µm (Michel-Lévy chart), the graph the transmitted spectrum.<br><br>"
             + "With crossed polarizers the contrast is highest with the director at 45°; at 0° or 90° "
             + "the cell looks black. Twist rotates the director across the thickness (90° = TN cell); "
-            + "the field tilt simulates an applied voltage that lifts the director.<br><br>"
+            + "the field tilt simulates an applied voltage that lifts the director. T_tot is the fraction of the "
+            + "source light that gets through, over the whole spectrum and weighted by the sensitivity of the eye.<br><br>"
             + "<b>Droplet</b><br>A nematic droplet in an isotropic liquid. The radial, pre-radial, bipolar and escaped "
             + "radial configurations give the typical patterns (Maltese cross, etc.). Rotate the stage to see how the "
             + "pattern changes. The image is computed with the Jones method on " + STRATI_GOCCIA + " layers per pixel.<br><br>"
+            + "<b>Microscope</b><br>These settings apply to both cell and droplet. <i>Light source</i>: ideal white, "
+            + "halogen (warm), a black body with the colour temperature you choose, warm or cool white LEDs, blue, green "
+            + "or red LEDs, or a sodium lamp. The <i>emitted band</i> works like a band-pass filter: the two sliders set "
+            + "the shortest and longest wavelength that reach the sample. The small square shows the colour of the light. "
+            + "<i>Angle between polarizer and analyzer</i>: 90° = crossed, 0° = parallel, any value in between "
+            + "(e.g. 15° or 30°); the director angle and the stage rotation are measured from the polarizer. "
+            + "<i>No sample</i> shows the light through the polarizers alone (Malus' law, T = cos²).<br><br>"
             + "Above the clearing point T_NI the material becomes isotropic and the birefringence disappears. "
             + "The temperature goes from " + (int) T_MIN + " to " + (int) T_MAX + " °C.<br><br>"
             + "<b>Your own materials</b><br>Choose «＋ New material…» in the list, or tap ✎ to start from the material "
@@ -720,11 +868,20 @@ public class MainActivity extends Activity {
             + "per spessori da 0 a 20 µm (scala di Michel-Lévy), il grafico lo spettro trasmesso.<br><br>"
             + "Con i polarizzatori incrociati il massimo contrasto si ha con il direttore a 45°; a 0° o 90° "
             + "la cella appare nera. Il twist ruota il direttore attraverso lo spessore (90° = cella TN); "
-            + "l'inclinazione da campo simula una tensione applicata che solleva il direttore.<br><br>"
+            + "l'inclinazione da campo simula una tensione applicata che solleva il direttore. T_tot è la frazione "
+            + "della luce della sorgente che passa, su tutto lo spettro e pesata sulla sensibilità dell'occhio.<br><br>"
             + "<b>Goccia</b><br>Una goccia di nematico in un liquido isotropo. Le configurazioni radiale, pre-radiale, "
             + "bipolare e radiale con escape danno le figure tipiche (croce di Malta, ecc.). Ruota il tavolino per "
             + "vedere come cambia la figura. L'immagine è calcolata con il metodo di Jones su " + STRATI_GOCCIA
             + " strati per pixel.<br><br>"
+            + "<b>Microscopio</b><br>Queste impostazioni valgono sia per la cella sia per la goccia. <i>Sorgente "
+            + "luminosa</i>: bianca ideale, alogena (calda), corpo nero con la temperatura di colore che vuoi, LED bianco "
+            + "caldo o freddo, LED blu, verde o rosso, lampada al sodio. La <i>banda emessa</i> funziona come un filtro "
+            + "passa-banda: i due cursori fissano la lunghezza d'onda minima e massima che arrivano al campione. Il "
+            + "quadratino mostra il colore della luce. <i>Angolo tra polarizzatore e analizzatore</i>: 90° = incrociati, "
+            + "0° = paralleli, e qualsiasi valore intermedio (per esempio 15° o 30°); l'angolo del direttore e la "
+            + "rotazione del tavolino sono misurati rispetto al polarizzatore. <i>Senza campione</i> mostra la luce che "
+            + "attraversa solo i polarizzatori (legge di Malus, T = cos²).<br><br>"
             + "Sopra la temperatura di transizione T_NI il materiale diventa isotropo e la birifrangenza scompare. "
             + "La temperatura va da " + (int) T_MIN + " a " + (int) T_MAX + " °C.<br><br>"
             + "<b>I tuoi materiali</b><br>Scegli «＋ Nuovo materiale…» nell'elenco, oppure tocca ✎ per partire dal "
@@ -773,7 +930,7 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    private TextView etichetta(String s) {
+    private TextView etichetta(CharSequence s) {
         TextView tv = new TextView(this);
         tv.setText(s);
         tv.setTextColor(TENUE);
@@ -827,17 +984,14 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    private Switch interruttore(boolean iniziale, SuBool f) {
+    private Switch interruttore(String testo, boolean iniziale, SuBool f) {
         Switch s = new Switch(this);
-        s.setText(t("Polarizzatori incrociati", "Crossed polarizers"));
+        s.setText(testo);
         s.setTextColor(TESTO);
         s.setTextSize(15);
         s.setChecked(iniziale);
         s.setPadding(0, dp(14), 0, dp(6));
-        s.setOnCheckedChangeListener((b, v) -> {
-            s.setText(v ? t("Polarizzatori incrociati", "Crossed polarizers") : t("Polarizzatori paralleli", "Parallel polarizers"));
-            f.su(v);
-        });
+        s.setOnCheckedChangeListener((b, v) -> f.su(v));
         return s;
     }
 
@@ -869,11 +1023,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Grafico dello spettro trasmesso: asse x 400-700 nm, asse y 0-1, sfondo con i colori dello spettro. */
+    /**
+     * Grafico dello spettro, asse x 400-700 nm e asse y 0-1, sfondo con i colori dello spettro: area chiara =
+     * emissione della sorgente (normalizzata), linea bianca = luce trasmessa (trasmissione x emissione).
+     */
     static class Grafico extends View {
-        private double[] lam, t;
+        private double[] lam, t, em;
         private final Paint linea = new Paint(Paint.ANTI_ALIAS_FLAG), assi = new Paint(Paint.ANTI_ALIAS_FLAG),
-                testo = new Paint(Paint.ANTI_ALIAS_FLAG), banda = new Paint();
+                testo = new Paint(Paint.ANTI_ALIAS_FLAG), banda = new Paint(), area = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         Grafico(Context c) {
             super(c);
@@ -881,15 +1038,19 @@ public class MainActivity extends Activity {
             linea.setColor(Color.WHITE);
             linea.setStrokeWidth(2 * d);
             linea.setStyle(Paint.Style.STROKE);
+            linea.setStrokeJoin(Paint.Join.ROUND);
             assi.setColor(Color.parseColor("#555555"));
             assi.setStrokeWidth(d);
             testo.setColor(TENUE);
             testo.setTextSize(10 * d);
+            area.setColor(Color.argb(45, 255, 255, 255));
+            area.setStyle(Paint.Style.FILL);
         }
 
-        void imposta(Fisica.Spettro sp, double[] valori) {
-            lam = sp.lamNm;
-            t = valori;
+        void imposta(double[] lamNm, double[] trasmissione, double[] emissione) {
+            lam = lamNm;
+            t = trasmissione;
+            em = emissione;
             invalidate();
         }
 
@@ -898,25 +1059,33 @@ public class MainActivity extends Activity {
             if (t == null) return;
             float d = getResources().getDisplayMetrics().density;
             float x0 = 28 * d, y0 = 6 * d, x1 = getWidth() - 6 * d, y1 = getHeight() - 16 * d;
-            for (int i = 0; i < lam.length; i++) {          // banda dei colori dello spettro, attenuata
-                int col = coloreLambda(lam[i]);
+            for (int i = 0; i < 60; i++) {                  // banda dei colori dello spettro, attenuata
+                int col = coloreLambda(LAMBDA_MIN + (LAMBDA_MAX - LAMBDA_MIN) * (i + 0.5) / 60);
                 banda.setColor(Color.argb(70, Color.red(col), Color.green(col), Color.blue(col)));
-                float xa = x0 + (x1 - x0) * i / lam.length, xb = x0 + (x1 - x0) * (i + 1) / lam.length;
-                c.drawRect(xa, y0, xb, y1, banda);
+                c.drawRect(x0 + (x1 - x0) * i / 60f, y0, x0 + (x1 - x0) * (i + 1) / 60f, y1, banda);
             }
+            Path a = new Path(), p = new Path();
+            a.moveTo(x(lam[0], x0, x1), y1);
+            for (int i = 0; i < t.length; i++) {
+                float x = x(lam[i], x0, x1);
+                a.lineTo(x, (float) (y1 - (y1 - y0) * em[i]));
+                float y = (float) (y1 - (y1 - y0) * Math.max(0, Math.min(1, t[i] * em[i])));
+                if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+            }
+            a.lineTo(x(lam[lam.length - 1], x0, x1), y1);
+            a.close();
+            c.drawPath(a, area);
             c.drawLine(x0, y1, x1, y1, assi);
             c.drawLine(x0, y0, x0, y1, assi);
             c.drawText("1", x0 - 12 * d, y0 + 8 * d, testo);
             c.drawText("0", x0 - 12 * d, y1, testo);
             c.drawText("400", x0, y1 + 12 * d, testo);
             c.drawText("700 nm", x1 - 34 * d, y1 + 12 * d, testo);
-            Path p = new Path();
-            for (int i = 0; i < t.length; i++) {
-                float x = x0 + (x1 - x0) * i / (t.length - 1);
-                float y = (float) (y1 - (y1 - y0) * Math.max(0, Math.min(1, t[i])));
-                if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
-            }
             c.drawPath(p, linea);
+        }
+
+        private static float x(double l, float x0, float x1) {
+            return (float) (x0 + (x1 - x0) * (l - LAMBDA_MIN) / (LAMBDA_MAX - LAMBDA_MIN));
         }
 
         /** Colore approssimato di una lunghezza d'onda (solo per lo sfondo del grafico). */

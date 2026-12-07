@@ -17,7 +17,7 @@ public class Verifica {
         for (int x : Fisica.cuneo(c, m5, 25, 0.5, 8, 6)) s.append(' ').append(rgb(x));
         System.out.println(s);
         Fisica.Cella t = new Fisica.Cella();
-        t.twistDeg = 90; t.tiltCampoDeg = 30; t.rubbingDeg = 0; t.incrociati = false;
+        t.twistDeg = 90; t.tiltCampoDeg = 30; t.rubbingDeg = 0; t.analizzatoreDeg = 0;
         s = new StringBuilder("tn");
         for (int x : Fisica.cuneo(t, e7, 40, 2, 10, 5)) s.append(' ').append(rgb(x));
         System.out.println(s);
