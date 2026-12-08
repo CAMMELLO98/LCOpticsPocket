@@ -97,4 +97,34 @@ final class Libreria {
         }
         return l;
     }
+
+    /** Spettri di emissione delle sorgenti dell'utente (salvati solo nel telefono). */
+    static String jsonSorgenti(List<Fisica.SpettroUtente> spettri) throws JSONException {
+        JSONArray a = new JSONArray();
+        for (Fisica.SpettroUtente s : spettri) {
+            JSONObject o = new JSONObject();
+            o.put("name", s.nome);
+            JSONArray l = new JSONArray(), v = new JSONArray();
+            for (int i = 0; i < s.lamNm.length; i++) { l.put(s.lamNm[i]); v.put(s.intensita[i]); }
+            o.put("lambda_nm", l);
+            o.put("intensity", v);
+            a.put(o);
+        }
+        return a.toString();
+    }
+
+    static List<Fisica.SpettroUtente> leggiSorgenti(String testo) throws JSONException {
+        JSONArray a = new JSONArray(testo);
+        List<Fisica.SpettroUtente> r = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            JSONArray l = o.getJSONArray("lambda_nm"), v = o.getJSONArray("intensity");
+            int n = Math.min(l.length(), v.length());
+            double[] lam = new double[n], val = new double[n];
+            for (int k = 0; k < n; k++) { lam[k] = l.getDouble(k); val[k] = v.getDouble(k); }
+            Fisica.SpettroUtente s = new Fisica.SpettroUtente(o.getString("name").trim(), lam, val);
+            if (s.problema() == null) r.add(s);
+        }
+        return r;
+    }
 }

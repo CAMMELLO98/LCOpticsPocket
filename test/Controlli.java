@@ -31,6 +31,23 @@ public class Controlli {
         return Fisica.spettroCella(c, m, 25, c.spessoreUm, new Fisica.Spettro(lamNm, lamNm, 1))[0];
     }
 
+    /** Polarizzatori paralleli senza campione: si vede la luce della sorgente. */
+    static Fisica.Cella c0() {
+        Fisica.Cella c = new Fisica.Cella();
+        c.campione = false;
+        c.analizzatoreDeg = 0;
+        return c;
+    }
+
+    static void controllaSolido(String nome, double lamUm, double no, double ne, double tol) {
+        Fisica.Solido s = null;
+        for (Fisica.Solido x : Fisica.SOLIDI) if (x.nomeEn.contains(nome)) { s = x; break; }
+        if (s == null) { vero("solido " + nome + " presente", false); return; }
+        double[] n = s.indici(lamUm, 25);
+        vicino(s.nomeEn + " n_o a " + lamUm * 1000 + " nm", n[0], no, tol);
+        vicino(s.nomeEn + " n_e a " + lamUm * 1000 + " nm", n[1], ne, tol);
+    }
+
     public static void main(String[] a) {
         // --- indici dei solidi (valori tabulati): a 589.3 nm, LiNbO3 congruente a 632.8 nm
         double[][] attesi = {{1.5443, 1.5534}, {1.6584, 1.4864}, {1.7681, 1.7600}, {1.3777, 1.3895},
@@ -149,6 +166,174 @@ public class Controlli {
         boolean tuttiSimili = true;
         for (int i : sim) tuttiSimili &= Fisica.deltaE(tutti[i], tutti[sc]) < 8 && Math.abs(i - sc) >= 40;
         vero("alternative davvero simili e lontane dalla scelta", tuttiSimili);
+
+        // ================================================================ novità 1.4
+        // --- polarizzatori circolari incrociati: lambda/4 a +45° sotto, a 135° sopra, analizzatore a 90°.
+        //     A 550 nm le lamine sono esatte: T = sin^2(pi G/lambda), qualunque sia l'orientazione del campione.
+        Fisica.Cella circ = new Fisica.Cella();
+        circ.analizzatoreDeg = 90;
+        circ.compensatoreSotto = new Fisica.Compensatore();
+        circ.compensatoreSotto.tipo = Fisica.LAMINA_QUARTO;
+        circ.compensatoreSotto.angoloDeg = 45;
+        circ.compensatore = new Fisica.Compensatore();
+        circ.compensatore.tipo = Fisica.LAMINA_QUARTO;
+        circ.compensatore.angoloDeg = 135;
+        circ.spessoreUm = 3;                                                // G = 300 nm
+        double peggiore = 0;
+        for (double az : new double[]{0, 10, 30, 45, 60, 90, 133}) {
+            circ.rubbingDeg = az;
+            peggiore = Math.max(peggiore, Math.abs(t1(circ, piatto(0.1), 550) - sin2(Math.PI * 300 / 550)));
+        }
+        vicino("circolari incrociati, 550 nm: T = sin^2(pi G/l) a ogni azimut", peggiore, 0, 1e-9);
+        circ.campione = false;
+        vicino("circolari incrociati senza campione, 550 nm: buio", t1(circ, piatto(0.1), 550), 0, 1e-9);
+        Fisica.Spettro spB = new Fisica.Spettro(400, 700, 10);
+        double fondo = spB.trasmissioneVisiva(Fisica.spettroCella(circ, piatto(0.1), 25, 1, spB));
+        vero(String.format(java.util.Locale.ROOT, "circolari senza campione, luce bianca: quasi buio (T_tot = %.4f)", fondo),
+                fondo < 0.01);
+        circ.campione = true;
+        Fisica.Materiale e7 = Fisica.MATERIALI[1];
+        circ.spessoreUm = 4;
+        circ.rubbingDeg = 0;
+        int col0 = spB.colore(Fisica.spettroCella(circ, e7, 25, 4, spB));
+        double dEmax = 0;
+        for (double az : new double[]{15, 30, 45, 70}) {
+            circ.rubbingDeg = az;
+            dEmax = Math.max(dEmax, Fisica.deltaE(col0, spB.colore(Fisica.spettroCella(circ, e7, 25, 4, spB))));
+        }
+        //     in luce bianca le lamine di quarzo sono lambda/4 solo a 550 nm: resta una piccola dipendenza
+        //     dall'azimut, molto minore che con i polarizzatori lineari (dove a 0° il campione è buio)
+        Fisica.Cella lin = new Fisica.Cella();
+        lin.spessoreUm = 4;
+        double dElin = 0;
+        lin.rubbingDeg = 45;
+        int l45 = spB.colore(Fisica.spettroCella(lin, e7, 25, 4, spB));
+        for (double az : new double[]{0, 15, 30, 70}) {
+            lin.rubbingDeg = az;
+            dElin = Math.max(dElin, Fisica.deltaE(l45, spB.colore(Fisica.spettroCella(lin, e7, 25, 4, spB))));
+        }
+        vero(String.format(java.util.Locale.ROOT, "circolari, E7 4 um, luce bianca: dE max con l'azimut %.2f << lineari %.2f",
+                dEmax, dElin), dEmax < 8 && dEmax < dElin / 5);
+
+        // --- lamina tra polarizzatore e campione: senza campione equivale alla stessa lamina sopra
+        Fisica.Cella sotto = new Fisica.Cella(), sopra = new Fisica.Cella();
+        sotto.campione = sopra.campione = false;
+        sotto.compensatoreSotto = new Fisica.Compensatore();
+        sotto.compensatoreSotto.tipo = Fisica.LAMINA_LAMBDA;
+        sopra.compensatore = new Fisica.Compensatore();
+        sopra.compensatore.tipo = Fisica.LAMINA_LAMBDA;
+        double scarto = 0;
+        for (double l = 400; l <= 700; l += 25) scarto = Math.max(scarto, Math.abs(t1(sotto, piatto(0.1), l) - t1(sopra, piatto(0.1), l)));
+        vicino("lamina lambda sotto = lamina lambda sopra (senza campione)", scarto, 0, 1e-12);
+        //     campione 300 nm a 45° + lamina lambda sotto con assi paralleli: i ritardi si sommano
+        sotto.campione = true; sotto.spessoreUm = 3; sotto.rubbingDeg = 45;
+        double gs = sotto.compensatoreSotto.ritardoNm(0.60);
+        vicino("campione 300 nm + lamina lambda sotto, assi paralleli", t1(sotto, piatto(0.1), 600),
+                sin2(Math.PI * (300 + gs) / 600), 1e-9);
+        //     due lamine lambda/4 parallele (sotto e sopra) a 45° = una lamina lambda/2 a 550 nm: T = 1
+        Fisica.Cella due = new Fisica.Cella();
+        due.campione = false;
+        due.compensatoreSotto = new Fisica.Compensatore();
+        due.compensatoreSotto.tipo = Fisica.LAMINA_QUARTO;
+        due.compensatore = new Fisica.Compensatore();
+        due.compensatore.tipo = Fisica.LAMINA_QUARTO;
+        vicino("lambda/4 sotto + lambda/4 sopra parallele = lambda/2: T(550) = 1", t1(due, piatto(0.1), 550), 1, 1e-9);
+
+        // --- inclinazione uniforme del direttore: a 90° (omeotropico) la cella di cristallo liquido è buia
+        Fisica.Cella omeo = new Fisica.Cella();
+        omeo.spessoreUm = 5; omeo.rubbingDeg = 45; omeo.tiltDeg = 90;
+        double tOmeo = spB.trasmissioneVisiva(Fisica.spettroCella(omeo, e7, 25, 5, spB));
+        vicino("E7 omeotropico (tilt 90°), incrociati: buio", tOmeo, 0, 1e-6);
+        omeo.tiltDeg = 30;
+        double[] ef = Fisica.riassuntoEfficace(omeo, e7, 25, 550);
+        double[] ni = e7.indici(0.55, 25);
+        double neT = ni[0] * ni[1] / Math.sqrt(sin2(Math.toRadians(60)) * ni[0] * ni[0] + sin2(Math.toRadians(30)) * ni[1] * ni[1]);
+        vicino("E7 tilt 30°: dn' = n_e(30°) - n_o", ef[3], neT - ni[0], 1e-6);
+
+        // --- sorgenti nuove
+        Fisica.Sorgente las = new Fisica.Sorgente();
+        las.tipo = Fisica.LASER; las.laserNm = 632.8;
+        double[] la = Fisica.lambdaAutomatica(las);
+        vicino("laser He-Ne: lambda di calcolo", la[0], 632.8, 0.6);
+        Fisica.Spettro spL = Fisica.Spettro.per(las, 81, 10);
+        vero("laser: spettro stretto (" + spL.size() + " punti, " + spL.lamNm[0] + "-" + spL.lamNm[spL.size() - 1] + " nm)",
+                spL.lamNm[spL.size() - 1] - spL.lamNm[0] < 6);
+        int colL = spL.colore(Fisica.spettroCella(c0(), piatto(0.1), 25, 1, spL));
+        vero(String.format("laser rosso senza campione, paralleli: colore rosso (#%06X)", colL & 0xFFFFFF),
+                ((colL >> 16) & 255) > 3 * ((colL >> 8) & 255) && ((colL >> 16) & 255) > 3 * (colL & 255));
+        Fisica.Sorgente d65 = new Fisica.Sorgente();
+        d65.tipo = Fisica.D65;
+        vicino("D65: luce larga, lambda di calcolo 550 nm", Fisica.lambdaAutomatica(d65)[0], 550, 0);
+        Fisica.Spettro spD = Fisica.Spettro.per(d65, 31, 10);
+        int colD = spD.colore(Fisica.spettroCella(c0(), piatto(0.1), 25, 1, spD));
+        //     i colori sono riferiti al bianco equienergetico: D65 ha la tinta di un corpo nero a 6504 K
+        Fisica.Sorgente cn = new Fisica.Sorgente();
+        cn.tipo = Fisica.CORPO_NERO; cn.temperaturaK = 6504;
+        Fisica.Spettro spN = Fisica.Spettro.per(cn, 31, 10);
+        int colN = spN.colore(Fisica.spettroCella(c0(), piatto(0.1), 25, 1, spN));
+        double dED = Fisica.deltaE(colD, colN);
+        vero(String.format(java.util.Locale.ROOT, "D65 come un corpo nero a 6504 K (#%06X vs #%06X, dE %.2f)",
+                colD & 0xFFFFFF, colN & 0xFFFFFF, dED), dED < 5);
+        for (int tipo = 0; tipo < Fisica.NUMERO_SORGENTI; tipo++) {
+            Fisica.Sorgente so = new Fisica.Sorgente();
+            so.tipo = tipo;
+            double mx = 0;
+            for (double l = 400; l <= 700; l += 0.5) mx = Math.max(mx, so.emissione(l));
+            vero("sorgente " + tipo + ": emette nel visibile", mx > 0 && !Double.isNaN(mx));
+        }
+        Fisica.Sorgente hg = new Fisica.Sorgente();
+        hg.tipo = Fisica.MERCURIO;
+        vero("mercurio: riga a 546,1 nm molto più forte del fondo", hg.emissione(546.1) > 20 * hg.emissione(520));
+
+        // --- spettro personalizzato
+        Fisica.SpettroUtente su = new Fisica.SpettroUtente("prova", new double[]{580, 600, 620}, new double[]{0, 1, 0});
+        vero("spettro personalizzato valido", su.problema() == null);
+        vicino("spettro personalizzato: interpolazione a 590 nm", su.valore(590), 0.5, 1e-12);
+        vicino("spettro personalizzato: zero fuori dai dati", su.valore(650), 0, 0);
+        Fisica.Sorgente pers = new Fisica.Sorgente();
+        pers.tipo = Fisica.PERSONALIZZATA; pers.spettro = su;
+        vicino("spettro personalizzato a triangolo: lambda di calcolo al centro", Fisica.lambdaAutomatica(pers)[0], 600, 0.1);
+        vero("spettro con lambda non crescenti: rifiutato",
+                "ordine".equals(new Fisica.SpettroUtente("x", new double[]{600, 500}, new double[]{1, 1}).problema()));
+        vero("spettro con un solo punto: rifiutato",
+                "punti".equals(new Fisica.SpettroUtente("x", new double[]{600}, new double[]{1}).problema()));
+        vero("spettro senza nome: rifiutato",
+                "nome".equals(new Fisica.SpettroUtente(" ", new double[]{500, 600}, new double[]{1, 1}).problema()));
+        vero("spettro con intensità negativa: rifiutato",
+                "intensita".equals(new Fisica.SpettroUtente("x", new double[]{500, 600}, new double[]{1, -1}).problema()));
+
+        // --- solidi nuovi (valori di letteratura)
+        controllaSolido("BBO", 1.0642, 1.6551, 1.5425, 2e-3);
+        controllaSolido("BBO", 0.5321, 1.6749, 1.5555, 2e-3);
+        controllaSolido("YVO", 1.0642, 1.9573, 2.1652, 3e-3);
+        controllaSolido("YVO", 0.6328, 1.9929, 2.2154, 3e-3);
+        controllaSolido("ADP", 0.5893, 1.5246, 1.4792, 2e-3);
+        controllaSolido("TeO", 0.6328, 2.2597, 2.4119, 5e-3);
+        vero("almeno 40 solidi", Fisica.SOLIDI.length >= 40);
+        vero("cristalli liquidi aggiunti (8 in tutto)", Fisica.MATERIALI.length >= 8);
+        for (Fisica.Materiale mlc : Fisica.MATERIALI) {
+            double[] nlc = mlc.indici(0.589, 25);
+            vero("LC " + mlc.nome + ": n_e > n_o a 25 °C", nlc[1] > nlc[0] + 0.01);
+        }
+
+        // --- 1 mm di quarzo: ordine alto, il passo adattivo (40000/G nm) dà il bianco di ordine superiore
+        //     come uno spettro molto fitto; il passo fisso di 10 nm darebbe un colore falso
+        Fisica.Solido qz = Fisica.SOLIDI[0];
+        Fisica.Cella spessa = new Fisica.Cella();
+        spessa.spessoreUm = 1000; spessa.rubbingDeg = 45;
+        Fisica.Sorgente bianca = new Fisica.Sorgente();
+        double[] nq = qz.indici(0.40, 25);
+        double gMax = (nq[1] - nq[0]) * 1000 * 1000;
+        double passo = 40000 / gMax;
+        Fisica.Spettro adattivo = Fisica.Spettro.per(bianca, 3001, passo);
+        Fisica.Spettro fitto = Fisica.Spettro.per(bianca, 3001, 0.1);
+        int cA = adattivo.colore(Fisica.spettroCella(spessa, qz, 25, 1000, adattivo));
+        int cF = fitto.colore(Fisica.spettroCella(spessa, qz, 25, 1000, fitto));
+        double dEA = Fisica.deltaE(cA, cF);
+        vero(String.format(java.util.Locale.ROOT, "quarzo 1 mm: passo adattivo %.2f nm, dE dallo spettro fitto = %.2f", passo, dEA), dEA < 2);
+        int sat = Math.max(Math.max((cF >> 16) & 255, (cF >> 8) & 255), cF & 255)
+                - Math.min(Math.min((cF >> 16) & 255, (cF >> 8) & 255), cF & 255);
+        vero(String.format("quarzo 1 mm: bianco di ordine superiore (#%06X)", cF & 0xFFFFFF), sat < 20);
 
         System.out.println(fatti - falliti + "/" + fatti + " controlli superati");
         if (falliti > 0) System.exit(1);
