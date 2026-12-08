@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.4.1";
+    static final String VERSIONE = "1.4.2";
     static final String PRIVACY_URL = "https://cammello98.github.io/LCOpticsPocket/privacy.html";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
@@ -768,6 +768,7 @@ public class MainActivity extends Activity {
         riga.addView(spinnerSorgenti, new LinearLayout.LayoutParams(0, -2, 1));
         modificaSorgente = bottoneModifica(v -> apriEditorSpettro(true));
         modificaSorgente.setContentDescription(t("Modifica lo spettro", "Edit the spectrum"));
+        modificaSorgente.setVisibility(View.GONE);            // solo per gli spettri personalizzati
         riga.addView(modificaSorgente, new LinearLayout.LayoutParams(dp(48), dp(52)));
         coloreSorgente = new View(this);
         coloreSorgente.setContentDescription(t("Colore della sorgente", "Colour of the light source"));
