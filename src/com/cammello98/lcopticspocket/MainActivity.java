@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.4";
+    static final String VERSIONE = "1.4.1";
     static final String PRIVACY_URL = "https://cammello98.github.io/LCOpticsPocket/privacy.html";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
@@ -580,10 +580,10 @@ public class MainActivity extends Activity {
         riempiInverso();
 
         TextView spiega = etichetta(t("Tutti i colori che può dare un campione birifrangente con il microscopio impostato "
-                + "qui sotto (sorgente, filtro, analizzatore, lamina), con l'asse lento del campione a 45° dal "
+                + "qui sotto (sorgente, analizzatore, lamine), con l'asse lento del campione a 45° dal "
                 + "polarizzatore. Ogni riga è un ordine, lunga una λ. Tocca il colore che vedi al microscopio.",
-                "All the colours a birefringent sample can give with the microscope set up below (source, filter, "
-                + "analyzer, plate), with the slow axis of the sample at 45° from the polarizer. Each row is one order, "
+                "All the colours a birefringent sample can give with the microscope set up below (source, "
+                + "analyzer, plates), with the slow axis of the sample at 45° from the polarizer. Each row is one order, "
                 + "one λ long. Tap the colour you see in the microscope."));
         p.addView(spiega);
         tavola = new TavolaColori(this);
@@ -799,32 +799,6 @@ public class MainActivity extends Activity {
         rigaTemperaturaColore.setVisibility(View.GONE);
         p.addView(rigaTemperaturaColore);
 
-        // filtro passa-banda: intervallo di lunghezze d'onda emesse, a passi di 5 nm
-        int passi = (int) ((LAMBDA_MAX - LAMBDA_MIN) / 5);
-        TextView etFiltro = etichetta("");
-        p.addView(etFiltro);
-        SeekBar[] b = new SeekBar[2];
-        Runnable testoFiltro = () -> etFiltro.setText(String.format(loc(),
-                t("Banda emessa (filtro): da %.0f a %.0f nm", "Emitted band (filter): %.0f to %.0f nm"),
-                sorgente.lamMinNm, sorgente.lamMaxNm));
-        b[0] = barra(passi, 0, v -> {
-            sorgente.lamMinNm = LAMBDA_MIN + 5 * v;
-            if (b[1] != null && b[1].getProgress() < v + 1) b[1].setProgress(Math.min(passi, v + 1));
-            testoFiltro.run();
-            aggiornaSorgente();
-        });
-        b[1] = barra(passi, passi, v -> {
-            sorgente.lamMaxNm = LAMBDA_MIN + 5 * v;
-            if (b[0].getProgress() > v - 1) b[0].setProgress(Math.max(0, v - 1));
-            testoFiltro.run();
-            aggiornaSorgente();
-        });
-        b[0].setContentDescription(t("Inizio della banda", "Start of the band"));
-        b[1].setContentDescription(t("Fine della banda", "End of the band"));
-        testoFiltro.run();
-        p.addView(b[0]);
-        p.addView(b[1]);
-
         // lambda di calcolo: sempre automatica, dalla luce che arriva al campione
         etLambda = etichetta("");
         p.addView(etLambda);
@@ -837,14 +811,6 @@ public class MainActivity extends Activity {
                 }, this::aggiornaTutto);
         barraAnalizzatore = (SeekBar) an.getChildAt(1);
         p.addView(an);
-
-        p.addView(interruttore(t("Polarizzatori circolari incrociati (lamine λ/4 a +45° e −45°)",
-                "Crossed circular polarizers (λ/4 plates at +45° and −45°)"), false, v -> {
-            circolare = v;
-            bloccoLamine.setVisibility(v ? View.GONE : View.VISIBLE);
-            barraAnalizzatore.setEnabled(!v);
-            aggiornaTutto();
-        }));
 
         bloccoLamine = colonna();
         // lamina tra polarizzatore e campione
@@ -888,6 +854,13 @@ public class MainActivity extends Activity {
         }));
         p.addView(bloccoLamine);
 
+        p.addView(interruttore(t("Polarizzatori circolari incrociati (lamine λ/4 a +45° e −45°)",
+                "Crossed circular polarizers (λ/4 plates at +45° and −45°)"), false, v -> {
+            circolare = v;
+            bloccoLamine.setVisibility(v ? View.GONE : View.VISIBLE);
+            barraAnalizzatore.setEnabled(!v);
+            aggiornaTutto();
+        }));
         p.addView(interruttore(t("Senza campione (solo luce, polarizzatori e lamina)", "No sample (light, polarizers and plate only)"),
                 false, v -> { conCampione = !v; aggiornaTutto(); }));
         return p;
@@ -912,8 +885,8 @@ public class MainActivity extends Activity {
         lambdaNm = a[0];
         origineLambda = (int) a[1];
         if (etLambda == null) return;
-        String perche = origineLambda == 1 ? t("centro della luce (quasi monocromatica o filtrata)",
-                        "centre of the light (nearly monochromatic or filtered)")
+        String perche = origineLambda == 1 ? t("centro della luce (quasi monocromatica)",
+                        "centre of the light (nearly monochromatic)")
                 : t("riferimento (spettro largo)", "reference (broad spectrum)");
         etLambda.setText(String.format(loc(), t("λ di calcolo: %s nm, %s", "Calculation λ: %s nm, %s"), numeroLambda(), perche));
     }
@@ -1826,7 +1799,7 @@ public class MainActivity extends Activity {
             + "<b>From colour</b><br>The inverse calculation. Choose the sample material from a single list (liquid "
             + "crystals, with their temperature, and solids), or create one with «＋ New material (known indices)…». "
             + "The chart shows every colour a birefringent sample "
-            + "can give with the microscope as it is set (source, filter, analyzer angle, plates), with its slow axis "
+            + "can give with the microscope as it is set (source, analyzer angle, plates), with its slow axis "
             + "at 45°: each row is one order, one λ long. Tap the colour you see: you get the retardation Γ, the "
             + "thickness for the chosen material (d = Γ/Δn) and the birefringence for the known thickness you set "
             + "(Δn = Γ/d). The same colour comes back in other orders, especially the pale ones: the app lists the "
@@ -1838,11 +1811,11 @@ public class MainActivity extends Activity {
             + "tri-phosphor fluorescent tube, or a laser / monochromatic light at the wavelength you choose (e.g. 633 nm "
             + "He-Ne). «＋ Custom spectrum…» adds the emission spectrum of your own lamp: type, paste or import (CSV, "
             + "TXT, e.g. from a spectrometer) the lines “λ (nm)  relative intensity”; it is saved on the phone and ✎ "
-            + "edits or deletes it. The <i>emitted band</i> works like a band-pass filter: the two sliders set "
-            + "the shortest and longest wavelength that reach the sample. The small square shows the colour of the light.<br>"
+            + "edits or deletes it: this is also the way to simulate a lamp with a coloured or interference filter. "
+            + "The small square shows the colour of the light.<br>"
             + "<i>Calculation λ</i>: the wavelength of n_o, n_e, Δn, Γ, order, T and d(λ/2), chosen automatically: "
             + "550 nm (the usual reference) when the light is broad, and the centre of the light when it is nearly "
-            + "monochromatic (coloured LEDs, sodium, laser, narrow filter) or the filter excludes 550 nm. To work at a "
+            + "monochromatic (coloured LEDs, sodium, laser) or does not contain 550 nm. To work at a "
             + "given wavelength, choose the laser at that λ. Colours always use the whole spectrum.<br>"
             + "<i>Angle between polarizer and analyzer</i>: 90° = crossed, 0° = parallel, any value in between; the "
             + "director angle and the stage rotation are measured from the polarizer. With parallel polarizers the "
@@ -1899,7 +1872,7 @@ public class MainActivity extends Activity {
             + "<b>Dal colore</b><br>Il calcolo inverso. Scegli il materiale del campione da un unico elenco "
             + "(cristalli liquidi, con la loro temperatura, e solidi), oppure creane uno con «＋ Nuovo materiale "
             + "(indici noti)…». La scala mostra tutti i colori che può dare un campione "
-            + "birifrangente con il microscopio così come è impostato (sorgente, filtro, angolo dell'analizzatore, "
+            + "birifrangente con il microscopio così come è impostato (sorgente, angolo dell'analizzatore, "
             + "lamine), con l'asse lento a 45°: ogni riga è un ordine, lunga una λ. Tocca il colore che vedi: ottieni "
             + "il ritardo Γ, lo spessore per il materiale scelto (d = Γ/Δn) e la birifrangenza per lo spessore noto "
             + "che imposti (Δn = Γ/d). Lo stesso colore ritorna in altri ordini, soprattutto quelli pallidi: l'app "
@@ -1912,12 +1885,11 @@ public class MainActivity extends Activity {
             + "monocromatica alla lunghezza d'onda che vuoi (per esempio 633 nm, He-Ne). «＋ Spettro personalizzato…» "
             + "aggiunge lo spettro di emissione della tua lampada: scrivi, incolla o importa (CSV, TXT, per esempio da "
             + "uno spettrometro) le righe «λ (nm)  intensità relativa»; resta salvato nel telefono e ✎ lo modifica o lo "
-            + "elimina. La <i>banda emessa</i> funziona come un filtro "
-            + "passa-banda: i due cursori fissano la lunghezza d'onda minima e massima che arrivano al campione. Il "
+            + "elimina: è anche il modo di simulare una lampada con un filtro colorato o interferenziale. Il "
             + "quadratino mostra il colore della luce.<br>"
             + "<i>λ di calcolo</i>: la lunghezza d'onda di n_o, n_e, Δn, Γ, ordine, T e d(λ/2), scelta in automatico: "
             + "550 nm (il riferimento usuale) quando la luce ha uno spettro largo, e il centro della luce quando è quasi "
-            + "monocromatica (LED colorati, sodio, laser, filtro stretto) o il filtro esclude i 550 nm. Per lavorare a "
+            + "monocromatica (LED colorati, sodio, laser) o non contiene i 550 nm. Per lavorare a "
             + "una lunghezza d'onda precisa scegli il laser a quella λ. I colori usano sempre tutto lo spettro.<br>"
             + "<i>Angolo tra polarizzatore e analizzatore</i>: 90° = incrociati, 0° = paralleli, e qualsiasi valore "
             + "intermedio; l'angolo del direttore e la rotazione del tavolino sono misurati rispetto al polarizzatore. "
