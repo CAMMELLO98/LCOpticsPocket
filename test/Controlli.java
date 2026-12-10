@@ -335,6 +335,15 @@ public class Controlli {
                 - Math.min(Math.min((cF >> 16) & 255, (cF >> 8) & 255), cF & 255);
         vero(String.format("quarzo 1 mm: bianco di ordine superiore (#%06X)", cF & 0xFFFFFF), sat < 20);
 
+        // punti di fusione come LC Optics Studio 2.2 (5CB 22,5 °C, MBBA 21 °C, PCH5 30 °C; miscele senza)
+        vicino("5CB: punto di fusione", Fisica.MATERIALI[0].tm, 22.5, 1e-9);
+        vero("5CB a 20 °C: sotto la fusione", Fisica.MATERIALI[0].sottoFusione(20));
+        vero("5CB a 25 °C: nematico, sopra la fusione", !Fisica.MATERIALI[0].sottoFusione(25) && Fisica.MATERIALI[0].nematico(25));
+        vero("E7: nessun punto di fusione", Double.isNaN(Fisica.MATERIALI[1].tm));
+        vicino("PCH5: punto di fusione", Fisica.MATERIALI[5].tm, 30.0, 1e-9);
+        Fisica.Materiale fus = new Fisica.Materiale("x", 1.5, 1.7, 40, 0.006, 0.011, 0.589, 25, 0.2);
+        fus.tm = 45;
+        vero("fusione sopra T_NI: rifiutata (problema 7)", Integer.valueOf(7).equals(fus.problema()));
         System.out.println(fatti - falliti + "/" + fatti + " controlli superati");
         if (falliti > 0) System.exit(1);
     }

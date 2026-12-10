@@ -30,6 +30,7 @@ final class Libreria {
             o.put("b_o", m.bo);
             o.put("b_e", m.be);
             o.put("beta", m.beta);
+            if (!Double.isNaN(m.tm)) o.put("t_m_c", m.tm);
             a.put(o);
         }
         JSONObject r = new JSONObject();
@@ -55,6 +56,7 @@ final class Libreria {
                         o.optDouble("b_o", 0.0060), o.optDouble("b_e", 0.0110),
                         o.optDouble("lambda_ref_nm", 589.0) / 1000, o.optDouble("t_ref_c", 25.0),
                         o.optDouble("beta", 0.2));
+                if (o.has("t_m_c") && !o.isNull("t_m_c")) m.tm = o.getDouble("t_m_c");
                 if (m.problema() == null) l.add(m); else scartati[0]++;
             } catch (JSONException e) {
                 scartati[0]++;
@@ -64,7 +66,9 @@ final class Libreria {
     }
 
     static Fisica.Materiale conNome(Fisica.Materiale m, String nome) {
-        return new Fisica.Materiale(nome, m.no, m.ne, m.tni, m.bo, m.be, m.lamRefUm, m.tRefC, m.beta);
+        Fisica.Materiale c = new Fisica.Materiale(nome, m.no, m.ne, m.tni, m.bo, m.be, m.lamRefUm, m.tRefC, m.beta);
+        c.tm = m.tm;
+        return c;
     }
 
     /** Solidi aggiunti dall'utente (salvati solo nel telefono). */

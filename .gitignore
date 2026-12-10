@@ -10,3 +10,8 @@ __pycache__/
 # materiale personale per la pubblicazione sul Play Store
 play_store/
 *.idsig
+PIANO_2.0.md
+src3d/
+test3d/
+assets3d/
+grafica_store_2.py

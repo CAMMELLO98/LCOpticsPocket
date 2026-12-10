@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -77,7 +78,7 @@ public class MainActivity extends Activity {
     static final int PASSI_SOLIDI = 10000;
     static final int PIXEL_GOCCIA = 180, STRATI_GOCCIA = 32;
     static final int APRI_FILE = 1, SALVA_FILE = 2, APRI_SPETTRO = 3;
-    static final int CELLA = 0, GOCCIA = 1, SOLIDI = 2, INVERSO = 3;
+    static final int CELLA = 0, GOCCIA = 1, SOLIDI = 2, INVERSO = 3, MICRO3D = 4;
     /** Scala del calcolo inverso: ORDINI righe da COLONNE campioni, ognuna lunga una lambda di calcolo. */
     static final int ORDINI = 6, COLONNE = 200;
     static final String[] CONF_IT = {"Radiale", "Pre-radiale", "Bipolare", "Radiale con escape"},
@@ -141,7 +142,10 @@ public class MainActivity extends Activity {
     private int scheda = CELLA;
     private Spinner spinnerMateriali, spinnerSolidi, spinnerInverso, spinnerSorgenti;
     private LinearLayout bloccoLC, pannelloCella, pannelloGoccia, pannelloSolidi, pannelloInverso;
-    private final Button[] tabs = new Button[4];
+    private final Button[] tabs = new Button[5];
+    private LinearLayout bloccoMicroscopio;
+    private View pannello3D;          // scheda «Microscopio 3D» (solo nelle varianti che l'hanno)
+    private Object micro3d;
     private TextView etTemperatura, statoGoccia, infoSolido, etLambda, risultatoInverso, etTemperaturaInversa;
     private EditText campoSpettro;                  // editor dello spettro aperto (per l'importazione da file)
     private View coloreSorgente, coloreInverso;
@@ -214,6 +218,14 @@ public class MainActivity extends Activity {
         }
         col.addView(r1);
         col.addView(r2);
+        if (Variante.MICROSCOPIO) {
+            tabs[4] = scheda(t("Microscopio 3D", "3D Microscope") + (Variante.COMPLETO ? "" : "  ★"));
+            tabs[4].setOnClickListener(v -> mostraScheda(MICRO3D));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(4);
+            lp.bottomMargin = dp(4);
+            col.addView(tabs[4], lp);
+        }
 
         // ---------------------------------------------------------- cristallo liquido e temperatura
         bloccoLC = colonna();
@@ -222,7 +234,7 @@ public class MainActivity extends Activity {
         rigaMat.setGravity(Gravity.CENTER_VERTICAL);
         spinnerMateriali = spinner(new String[0]);
         rigaMat.addView(spinnerMateriali, new LinearLayout.LayoutParams(0, -2, 1));
-        rigaMat.addView(bottoneModifica(v -> apriEditor(materiale, indiceMateriale >= Fisica.MATERIALI.length)),
+        rigaMat.addView(bottoneModifica(v -> { nuovoDaInverso = false; apriEditor(materiale, indiceMateriale >= Fisica.MATERIALI.length); }),
                 new LinearLayout.LayoutParams(dp(52), dp(52)));
         bloccoLC.addView(rigaMat);
         spinnerMateriali.setOnItemSelectedListener(selezione(this::sceltoMateriale));
@@ -241,7 +253,11 @@ public class MainActivity extends Activity {
         col.addView(pannelloGoccia);
         col.addView(pannelloSolidi);
         col.addView(pannelloInverso);
-        col.addView(costruisciMicroscopio());
+        bloccoMicroscopio = costruisciMicroscopio();
+        col.addView(bloccoMicroscopio);
+        pannello3D = crea3D();
+        if (pannello3D != null) col.addView(pannello3D);
+        if (schedaIniziale == MICRO3D && pannello3D == null) schedaIniziale = CELLA;
 
         setContentView(radice);
         aggiornaLambda();
@@ -261,6 +277,22 @@ public class MainActivity extends Activity {
         super.onDestroy();
         annulla.set(true);
         lavoro.shutdownNow();
+        if (micro3d != null) {
+            try { micro3d.getClass().getMethod("ferma").invoke(micro3d); } catch (Exception ignored) { }
+        }
+    }
+
+    /** Crea la scheda del microscopio 3D con la riflessione: la variante senza 3D non ha quel codice. */
+    private View crea3D() {
+        if (!Variante.MICROSCOPIO) return null;
+        try {
+            Class<?> k = Class.forName("com.cammello98.lcopticspocket.Microscopio3D");
+            micro3d = k.getConstructor(android.app.Activity.class, boolean.class, boolean.class, List.class, List.class)
+                    .newInstance(this, Variante.COMPLETO, en, utente, solidiUtente);
+            return (View) k.getMethod("vista").invoke(micro3d);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private String t(String italiano, String inglese) {
@@ -310,6 +342,7 @@ public class MainActivity extends Activity {
         p.addView(etichetta(t("Spettro 400–700 nm: area = emissione della sorgente, linea = luce trasmessa",
                 "Spectrum 400–700 nm: area = light source emission, line = transmitted light")));
         v.grafico = new Grafico(this);
+        v.grafico.legenda(t("Sorgente", "Source"), t("Luce trasmessa", "Transmitted light"));
         p.addView(v.grafico, new LinearLayout.LayoutParams(-1, dp(120)));
         return v;
     }
@@ -546,8 +579,14 @@ public class MainActivity extends Activity {
         if (infoSolido == null || scheda != SOLIDI) return;
         double[] n0 = solido.indici(lambdaNm / 1000, 25);
         boolean positivo = n0[1] > n0[0];
+        // come LC Optics Studio: segno, Δn alla λ di calcolo, dispersione e spessore tipico
+        String disp = solido.formula == Fisica.SELLMEIER ? t("dispersione: formula di Sellmeier", "dispersion: Sellmeier formula")
+                : String.format(loc(), t("dispersione di Cauchy B_o = %.4f µm², B_e = %.4f µm²",
+                "Cauchy dispersion B_o = %.4f µm², B_e = %.4f µm²"), solido.bo, solido.be);
         infoSolido.setText(pedici(t("Uniassico ", "Uniaxial, ") + (positivo ? t("positivo (+): n_e > n_o", "positive (+): n_e > n_o")
-                : t("negativo (−): n_e < n_o", "negative (−): n_e < n_o"))));
+                : t("negativo (−): n_e < n_o", "negative (−): n_e < n_o"))
+                + String.format(loc(), "\nΔn (%.0f nm) = %+.4f · ", lambdaNm, n0[1] - n0[0]) + disp
+                + String.format(loc(), t(" · spessore tipico %s µm", " · typical thickness %s µm"), testoNum(solido.spessoreTipicoUm))));
         imposta(solCella);
         double[] r = Fisica.riassuntoEfficace(solCella, solido, 25, lambdaNm);
         String testo;
@@ -570,7 +609,11 @@ public class MainActivity extends Activity {
         p.addView(etichetta(t("Materiale del campione", "Sample material")));
         spinnerInverso = spinner(new String[0]);
         spinnerInverso.setOnItemSelectedListener(selezione(this::sceltoInverso));
-        p.addView(spinnerInverso);
+        LinearLayout rigaInv = new LinearLayout(this);              // come Studio: modifica accanto al materiale
+        rigaInv.setGravity(Gravity.CENTER_VERTICAL);
+        rigaInv.addView(spinnerInverso, new LinearLayout.LayoutParams(0, -2, 1));
+        rigaInv.addView(bottoneModifica(v -> modificaInverso()), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        p.addView(rigaInv);
         rigaTemperaturaInversa = colonna();
         etTemperaturaInversa = etichetta("");
         rigaTemperaturaInversa.addView(etTemperaturaInversa);
@@ -621,6 +664,20 @@ public class MainActivity extends Activity {
     }
 
     /** Un solo elenco: cristalli liquidi, solidi, poi la voce per creare un materiale con indici noti. */
+    /** ✎ in «Dal colore»: modifica il materiale dell'utente, o ne crea una copia se è predefinito. */
+    private void modificaInverso() {
+        Fisica.Materiale m = materialeInverso;
+        if (m instanceof Fisica.Solido) {
+            boolean mio = solidiUtente.contains(m);
+            nuovoDaInverso = !mio;
+            apriEditorSolido((Fisica.Solido) m, mio);
+        } else {
+            boolean mio = utente.contains(m);
+            nuovoDaInverso = !mio;
+            apriEditor(m, mio);
+        }
+    }
+
     private void riempiInverso() {
         String[] s = nomiSolidi();
         List<String> v = new ArrayList<>();
@@ -666,8 +723,12 @@ public class MainActivity extends Activity {
         String s = String.format(loc(), t("Temperatura del campione: %.1f °C", "Sample temperature: %.1f °C"), temperaturaInversa);
         if (!materialeInverso.nematico(temperaturaInversa))
             s += String.format(loc(), t("  — isotropo (T_NI = %.1f °C)", "  — isotropic (T_NI = %.1f °C)"), materialeInverso.tni);
+        else if (materialeInverso.sottoFusione(temperaturaInversa))
+            s += String.format(loc(), t("  — di solito solido cristallino (fusione a %.1f °C)",
+                    "  — usually a crystalline solid (melts at %.1f °C)"), materialeInverso.tm);
         etTemperaturaInversa.setText(pedici(s));
-        etTemperaturaInversa.setTextColor(materialeInverso.nematico(temperaturaInversa) ? TENUE : AVVISO);
+        etTemperaturaInversa.setTextColor(materialeInverso.nematico(temperaturaInversa)
+                && !materialeInverso.sottoFusione(temperaturaInversa) ? TENUE : AVVISO);
     }
 
     private double tempInversa() {
@@ -1199,8 +1260,16 @@ public class MainActivity extends Activity {
                 }
                 String cosa = g.campione ? String.format(loc(), "%s, %.0f µm", (en ? CONF_EN : CONF_IT)[g.configurazione], g.diametroUm)
                         : t("Senza goccia", "No droplet");
-                statoGoccia.setText(String.format(loc(), t("%s, %s — calcolata in %.1f s", "%s, %s — computed in %.1f s"),
-                        cosa, pol, ms / 1000.0));
+                String testo = String.format(loc(), t("%s, %s — calcolata in %.1f s", "%s, %s — computed in %.1f s"),
+                        cosa, pol, ms / 1000.0);
+                if (g.campione) {                  // come LC Optics Studio: Δn e ritardo massimo possibile
+                    double[] n = m.indici(lambdaNm / 1000, tc);
+                    double dn = m.nematico(tc) ? n[1] - n[0] : 0, gam = Math.abs(dn) * g.diametroUm * 1000;
+                    testo += String.format(loc(), t("\nA %.0f nm: n_o = %.4f, n_e = %.4f, Δn = %.4f · ritardo massimo "
+                            + "possibile Γ ≤ %.0f nm (ordine %.2f)", "\nAt %.0f nm: n_o = %.4f, n_e = %.4f, Δn = %.4f · maximum "
+                            + "possible retardation Γ ≤ %.0f nm (order %.2f)"), lambdaNm, n[0], n[1], dn, gam, gam / lambdaNm);
+                }
+                statoGoccia.setText(pedici(testo));
             });
         });
     }
@@ -1276,11 +1345,11 @@ public class MainActivity extends Activity {
         return en ? new String[]{"Enter a name", "n_o and n_e must be between 1 and 3",
                 "The reference wavelength must be between 300 and 2000 nm", "Temperature below absolute zero",
                 "The reference temperature must be below T_NI", "β must be between 0.05 and 1",
-                "Cauchy coefficients must be between -0.05 and 0.1 µm²"}
+                "Cauchy coefficients must be between -0.05 and 0.1 µm²", "The melting point must be below T_NI"}
             : new String[]{"Scrivi un nome", "n_o e n_e devono essere tra 1 e 3",
                 "La λ di riferimento deve essere tra 300 e 2000 nm", "Temperatura sotto lo zero assoluto",
                 "La temperatura di riferimento deve essere sotto T_NI", "β deve essere tra 0,05 e 1",
-                "I coefficienti di Cauchy devono essere tra -0,05 e 0,1 µm²"};
+                "I coefficienti di Cauchy devono essere tra -0,05 e 0,1 µm²", "Il punto di fusione deve essere sotto T_NI"};
     }
 
     /** true se il nome è già usato da un altro materiale (escluso quello che si sta modificando). */
@@ -1308,6 +1377,8 @@ public class MainActivity extends Activity {
         EditText tref = campo(f, t("Temperatura a cui valgono n_o e n_e (°C)", "Temperature of n_o and n_e (°C)"),
                 testoNum(base.tRefC), true);
         EditText tni = campo(f, t("Temperatura di transizione T_NI (°C)", "Clearing point T_NI (°C)"), testoNum(base.tni), true);
+        EditText tm = campo(f, t("Punto di fusione (°C, facoltativo)", "Melting point (°C, optional)"),
+                Double.isNaN(base.tm) ? "" : testoNum(base.tm), true);
         f.addView(titoletto(t("Avanzate: se non le conosci, lascia questi valori",
                 "Advanced: if you don't know them, keep these values")));
         EditText bo = campo(f, t("Dispersione di Cauchy B_o (µm²)", "Cauchy dispersion B_o (µm²)"), testoNum(base.bo), true);
@@ -1315,7 +1386,7 @@ public class MainActivity extends Activity {
         EditText beta = campo(f, t("Esponente di Haller β (variazione con la temperatura)",
                 "Haller exponent β (temperature dependence)"), testoNum(base.beta), true);
         TextView esito = esito(f);
-        EditText[] campi = {nome, no, ne, lam, tref, tni, bo, be, beta};
+        EditText[] campi = {nome, no, ne, lam, tref, tni, bo, be, beta, tm};
 
         Runnable anteprima = () -> {
             try {
@@ -1339,6 +1410,8 @@ public class MainActivity extends Activity {
                     if (esistente) utente.set(utente.indexOf(base), m); else utente.add(m);
                     salvaMateriali();
                     riempiMateriali(m.nome);
+                    if (nuovoDaInverso || (esistente && materialeInverso == base)) materialeInverso = m;
+                    nuovoDaInverso = false;
                     riempiInverso();
                     aggiornaTutto();
                 }, () -> {
@@ -1356,6 +1429,7 @@ public class MainActivity extends Activity {
         Fisica.Materiale m = new Fisica.Materiale(anteprima && nome.isEmpty() ? "?" : nome,
                 numero(c[1], "n_o"), numero(c[2], "n_e"), numero(c[5], "T_NI"), numero(c[6], "B_o"), numero(c[7], "B_e"),
                 numero(c[3], "λ") / 1000, numero(c[4], "T"), numero(c[8], "β"));
+        if (c.length > 9 && !c[9].getText().toString().trim().isEmpty()) m.tm = numero(c[9], t("punto di fusione", "melting point"));
         Integer p = m.problema();
         if (p != null) throw new IllegalArgumentException(problemi()[p]);
         return m;
@@ -1665,8 +1739,12 @@ public class MainActivity extends Activity {
         String s = String.format(loc(), t("Temperatura: %.1f °C", "Temperature: %.1f °C"), temperatura);
         if (!materiale.nematico(temperatura))
             s += String.format(loc(), t("  — isotropo (T_NI = %.1f °C)", "  — isotropic (T_NI = %.1f °C)"), materiale.tni);
+        else if (materiale.sottoFusione(temperatura))
+            s += String.format(loc(), t("  — di solito solido cristallino (fusione a %.1f °C): il calcolo vale per il "
+                    + "nematico sottoraffreddato", "  — usually a crystalline solid (melts at %.1f °C): the result is for the "
+                    + "supercooled nematic"), materiale.tm);
         etTemperatura.setText(pedici(s));
-        etTemperatura.setTextColor(materiale.nematico(temperatura) ? TENUE : AVVISO);
+        etTemperatura.setTextColor(materiale.nematico(temperatura) && !materiale.sottoFusione(temperatura) ? TENUE : AVVISO);
         if (coloreSorgente != null) coloreSorgente.setBackground(riquadro(spCella.colore(uni(spCella.size())), 6));
         aggiornaCella();
         programmaGoccia();
@@ -1706,8 +1784,11 @@ public class MainActivity extends Activity {
             pannelli[i].setVisibility(i == k ? View.VISIBLE : View.GONE);
             stileScheda(tabs[i], i == k);
         }
-        bloccoLC.setVisibility(k == SOLIDI || k == INVERSO ? View.GONE : View.VISIBLE);
-        aggiornaTutto();
+        if (tabs[4] != null) stileScheda(tabs[4], k == MICRO3D);
+        if (pannello3D != null) pannello3D.setVisibility(k == MICRO3D ? View.VISIBLE : View.GONE);
+        bloccoLC.setVisibility(k == SOLIDI || k == INVERSO || k == MICRO3D ? View.GONE : View.VISIBLE);
+        bloccoMicroscopio.setVisibility(k == MICRO3D ? View.GONE : View.VISIBLE);
+        if (k != MICRO3D) aggiornaTutto();
     }
 
     private Button bottoneModifica(View.OnClickListener azione) {
@@ -2163,7 +2244,9 @@ public class MainActivity extends Activity {
     static class Grafico extends View {
         private double[] lam, t, em;
         private final Paint linea = new Paint(Paint.ANTI_ALIAS_FLAG), assi = new Paint(Paint.ANTI_ALIAS_FLAG),
-                testo = new Paint(Paint.ANTI_ALIAS_FLAG), banda = new Paint(), area = new Paint(Paint.ANTI_ALIAS_FLAG);
+                testo = new Paint(Paint.ANTI_ALIAS_FLAG), banda = new Paint(), area = new Paint(Paint.ANTI_ALIAS_FLAG),
+                bordo = new Paint(Paint.ANTI_ALIAS_FLAG), fondo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private String legSorgente = "", legLuce = "";
 
         Grafico(Context c) {
             super(c);
@@ -2176,9 +2259,16 @@ public class MainActivity extends Activity {
             assi.setStrokeWidth(d);
             testo.setColor(TENUE);
             testo.setTextSize(10 * d);
-            area.setColor(Color.argb(45, 255, 255, 255));
+            area.setColor(Color.argb(95, 176, 196, 206));           // banda della sorgente ben visibile (come Studio)
             area.setStyle(Paint.Style.FILL);
+            bordo.setColor(Color.rgb(176, 196, 206));
+            bordo.setStyle(Paint.Style.STROKE);
+            bordo.setStrokeWidth(1.2f * d);
+            bordo.setPathEffect(new DashPathEffect(new float[]{4 * d, 2 * d}, 0));
+            fondo.setColor(Color.argb(200, 32, 32, 32));
         }
+
+        void legenda(String sorgente, String luce) { legSorgente = sorgente; legLuce = luce; }
 
         void imposta(double[] lamNm, double[] trasmissione, double[] emissione) {
             lam = lamNm;
@@ -2208,6 +2298,10 @@ public class MainActivity extends Activity {
             a.lineTo(x(lam[lam.length - 1], x0, x1), y1);
             a.close();
             c.drawPath(a, area);
+            Path b = new Path();
+            b.moveTo(x(lam[0], x0, x1), (float) (y1 - (y1 - y0) * em[0]));
+            for (int i = 1; i < t.length; i++) b.lineTo(x(lam[i], x0, x1), (float) (y1 - (y1 - y0) * em[i]));
+            c.drawPath(b, bordo);
             c.drawLine(x0, y1, x1, y1, assi);
             c.drawLine(x0, y0, x0, y1, assi);
             c.drawText("1", x0 - 12 * d, y0 + 8 * d, testo);
@@ -2215,6 +2309,15 @@ public class MainActivity extends Activity {
             c.drawText("400", x0, y1 + 12 * d, testo);
             c.drawText("700 nm", x1 - 34 * d, y1 + 12 * d, testo);
             c.drawPath(p, linea);
+            if (!legSorgente.isEmpty()) {                     // legenda in alto a destra
+                float w = Math.max(testo.measureText(legSorgente), testo.measureText(legLuce)) + 26 * d;
+                float lx = x1 - w - 2 * d, ly = y0 + 2 * d;
+                c.drawRect(lx, ly, x1 - 2 * d, ly + 28 * d, fondo);
+                c.drawRect(lx + 4 * d, ly + 5 * d, lx + 16 * d, ly + 11 * d, area);
+                c.drawLine(lx + 4 * d, ly + 21 * d, lx + 16 * d, ly + 21 * d, linea);
+                c.drawText(legSorgente, lx + 20 * d, ly + 11 * d, testo);
+                c.drawText(legLuce, lx + 20 * d, ly + 24 * d, testo);
+            }
         }
 
         private static float x(double l, float x0, float x1) {

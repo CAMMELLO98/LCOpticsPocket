@@ -19,6 +19,8 @@ public final class Fisica {
     public static class Materiale {
         public final String nome;
         public final double no, ne, tni, bo, be, lamRefUm, tRefC, beta;
+        /** Punto di fusione (cristallo -> nematico, °C); NaN se non noto o molto sotto la temperatura ambiente. */
+        public double tm = Double.NaN;
 
         Materiale(String nome, double no, double ne, double tni, double bo, double be) {
             this(nome, no, ne, tni, bo, be, LAMBDA_REF_UM, T_REF_C, BETA);
@@ -48,6 +50,11 @@ public final class Fisica {
 
         public boolean nematico(double tc) { return tc < tni; }
 
+        /** Sotto il punto di fusione di solito è un solido cristallino: il calcolo vale per il nematico sottoraffreddato. */
+        public boolean sottoFusione(double tc) { return !Double.isNaN(tm) && tc < tm; }
+
+        Materiale conFusione(double t) { tm = t; return this; }
+
         /** null se i valori hanno senso, altrimenti l'indice del messaggio di errore in PROBLEMI. */
         public Integer problema() {
             if (nome == null || nome.trim().isEmpty()) return 0;
@@ -57,19 +64,21 @@ public final class Fisica {
             if (tRefC >= tni) return 4;
             if (!(beta >= 0.05 && beta <= 1)) return 5;
             if (!(bo >= -0.05 && bo <= 0.1 && be >= -0.05 && be <= 0.1)) return 6;
+            if (!Double.isNaN(tm) && tm >= tni) return 7;
             return null;
         }
     }
 
+    // punti di fusione solo per i composti puri (come LC Optics Studio): le miscele restano nematiche
     public static final Materiale[] MATERIALI = {
-        new Materiale("5CB", 1.531, 1.710, 35.3, 0.0060, 0.0110),
+        new Materiale("5CB", 1.531, 1.710, 35.3, 0.0060, 0.0110).conFusione(22.5),
         new Materiale("E7", 1.521, 1.737, 58.0, 0.0060, 0.0125),
-        new Materiale("MBBA", 1.549, 1.764, 47.0, 0.0060, 0.0130),
+        new Materiale("MBBA", 1.549, 1.764, 47.0, 0.0060, 0.0130).conFusione(21.0),
         new Materiale("ZLI-1132", 1.493, 1.633, 72.0, 0.0060, 0.0090),
         new Materiale("MLC-6608 (basso Δn)", 1.476, 1.558, 90.0, 0.0050, 0.0070),
         // da qui: indici a 589 nm e 25 °C dalle formule di Cauchy di Li, Wen, Gauza, Lu e Wu (J. Display Technol.
         // 1, 51, 2005), con la dispersione riportata alla forma a due termini sull'intervallo 450-656 nm
-        new Materiale("PCH5 (5PCH)", 1.4876, 1.6036, 54.6, 0.0063, 0.0095),
+        new Materiale("PCH5 (5PCH)", 1.4876, 1.6036, 54.6, 0.0063, 0.0095).conFusione(30.0),
         new Materiale("E44", 1.5277, 1.7855, 100.0, 0.0098, 0.0315),
         new Materiale("MLC-6241-000", 1.4757, 1.5614, 100.0, 0.0054, 0.0076),
     };
