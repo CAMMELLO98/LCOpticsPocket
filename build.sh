@@ -1,9 +1,8 @@
 #!/bin/sh
 # Compila LC Optics Pocket senza Gradle.
-# Tre varianti (sh build.sh base|micro|pro, predefinita base):
-#   base  : gratuita, senza microscopio 3D               (com.cammello98.lcopticspocket)
-#   micro : gratuita, microscopio 3D in versione base    (com.cammello98.lcopticspocket)
-#   pro   : a pagamento, microscopio 3D completo         (com.cammello98.lcopticspocket.pro, altra chiave)
+# sh build.sh (variante base): l'app senza microscopio 3D, cioè il codice che è su GitHub.
+# La versione per Google Play (microscopio 3D gratuito + abbonamento Premium in app, con la libreria
+# Google Play Billing) si compila con build_play.sh, che non è su GitHub come il codice del 3D.
 # Per ogni variante:
 #   play_store/LCOpticsPocket_<variante>.aab : bundle firmato, da caricare sul Play Store
 #   LCOpticsPocket_<variante>.apk            : APK universale dallo stesso bundle, per provarlo sul telefono
@@ -17,20 +16,13 @@ BT="$DEV/sdk/build-tools/36.1.0"
 JAR="$DEV/sdk/platforms/android-36/android.jar"
 BUNDLETOOL="$DEV/bundletool.jar"
 VARIANTE="${1:-base}"
-case "$VARIANTE" in base|micro|pro) ;; *) echo "variante: base, micro o pro"; exit 1 ;; esac
-VERSIONE=2.0
-if [ "$VARIANTE" = pro ]; then
-    KS="$DEV/lcopticspocketpro.jks"; PW="$DEV/lcopticspocketpro_password.txt"; ALIAS=lcopticspocketpro
-    PACCHETTO=com.cammello98.lcopticspocket.pro; NOME="LC Optics Pocket Pro"
-    CODICE=1                                 # app nuova: ad ogni caricamento +1
-else
-    KS="$DEV/lcopticspocket.jks"; PW="$DEV/lcopticspocket_password.txt"; ALIAS=lcopticspocket
-    PACCHETTO=com.cammello98.lcopticspocket; NOME="LC Optics Pocket"
-    CODICE=10                                # base e micro sono alternative: se ne carica una sola
-fi
+case "$VARIANTE" in base) ;; *) echo "c'è solo la variante base: per Google Play usa build_play.sh"; exit 1 ;; esac
+VERSIONE=2.1
+KS="$DEV/lcopticspocket.jks"; PW="$DEV/lcopticspocket_password.txt"; ALIAS=lcopticspocket
+PACCHETTO=com.cammello98.lcopticspocket; NOME="LC Optics Pocket"
+CODICE=11                                    # come build_play.sh
 MICRO=true; COMPLETO=false
 [ "$VARIANTE" = base ] && MICRO=false
-[ "$VARIANTE" = pro ] && COMPLETO=true
 cd "$QUI"; B="build/apk_$VARIANTE"
 
 E="C:/Anaconda/envs/Analisi-immagini_nuovo"
@@ -39,7 +31,6 @@ PATH="$E:$E/Library/bin:$PATH" "$PY" -I icona.py
 
 rm -rf "$B"; mkdir -p "$B/gen/com/cammello98/lcopticspocket" "$B/classes" "$B/dex" "$B/res" play_store
 cp -r res/. "$B/res/"
-[ "$VARIANTE" = pro ] && "$PY" -I grafica_store_2.py --icone "$B/res"     # bollino PRO sull'icona
 sed -i "s|<string name=\"app_name\">.*</string>|<string name=\"app_name\">$NOME</string>|" "$B/res/values/strings.xml"
 cat > "$B/gen/com/cammello98/lcopticspocket/Variante.java" <<FINE
 package com.cammello98.lcopticspocket;

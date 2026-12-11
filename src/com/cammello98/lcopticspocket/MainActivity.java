@@ -68,7 +68,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSIONE = "1.4.2";
+    static final String VERSIONE = "2.1";
     static final String PRIVACY_URL = "https://cammello98.github.io/LCOpticsPocket/privacy.html";
     static final int SFONDO = Color.parseColor("#202020"), PANNELLO = Color.parseColor("#2b2b2b"),
             TESTO = Color.parseColor("#f0f0f0"), TENUE = Color.parseColor("#9a9a9a"),
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     /** Passi del cursore dello spessore dei solidi: d = D_MAX_SOLIDI (v/PASSI)^2, fine a piccoli spessori. */
     static final int PASSI_SOLIDI = 10000;
     static final int PIXEL_GOCCIA = 180, STRATI_GOCCIA = 32;
-    static final int APRI_FILE = 1, SALVA_FILE = 2, APRI_SPETTRO = 3;
+    static final int APRI_SPETTRO = 3;
     static final int CELLA = 0, GOCCIA = 1, SOLIDI = 2, INVERSO = 3, MICRO3D = 4;
     /** Scala del calcolo inverso: ORDINI righe da COLONNE campioni, ognuna lunga una lambda di calcolo. */
     static final int ORDINI = 6, COLONNE = 200;
@@ -219,7 +219,8 @@ public class MainActivity extends Activity {
         col.addView(r1);
         col.addView(r2);
         if (Variante.MICROSCOPIO) {
-            tabs[4] = scheda(t("Microscopio 3D", "3D Microscope") + (Variante.COMPLETO ? "" : "  ★"));
+            tabs[4] = scheda(t("Microscopio 3D", "3D Microscope")
+                    + (Variante.COMPLETO || getSharedPreferences("premium", MODE_PRIVATE).getBoolean("attivo", false) ? "" : "  ★"));
             tabs[4].setOnClickListener(v -> mostraScheda(MICRO3D));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = dp(4);
@@ -282,6 +283,11 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Chiamata dal microscopio 3D quando cambia l'abbonamento Premium: toglie o rimette la ★ sulla scheda. */
+    void etichetta3D(boolean completo) {
+        if (tabs[4] != null) tabs[4].setText(t("Microscopio 3D", "3D Microscope") + (completo ? "" : "  ★"));
+    }
+
     /** Crea la scheda del microscopio 3D con la riflessione: la variante senza 3D non ha quel codice. */
     private View crea3D() {
         if (!Variante.MICROSCOPIO) return null;
@@ -328,6 +334,7 @@ public class MainActivity extends Activity {
         v.numeri.setTextColor(TESTO);
         v.numeri.setTextSize(14);
         v.numeri.setTypeface(Typeface.MONOSPACE);
+        v.numeri.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
         np.leftMargin = dp(12);
         riga.addView(v.numeri, np);
@@ -377,7 +384,7 @@ public class MainActivity extends Activity {
         double[] tr = Fisica.spettroCella(c, m, tc, c.spessoreUm, sp);
         v.quadrato.setBackground(riquadro(sp.colore(tr), 10));
         String tot = String.format(loc(), "T_tot = %.0f %%", sp.trasmissioneVisiva(tr) * 100);
-        v.numeri.setText(pedici(testo + tot));
+        v.numeri.setText(elenco(testo + tot));
 
         if (v.adattivo) {
             double d = c.spessoreUm > 100 ? D_MAX_SOLIDI : 100;
@@ -460,6 +467,7 @@ public class MainActivity extends Activity {
         p.addView(riga);
         spinnerSolidi.setOnItemSelectedListener(selezione(this::sceltoSolido));
         infoSolido = etichetta("");
+        infoSolido.setLineSpacing(dp(4), 1f);
         p.addView(infoSolido);
 
         vistaSolido = costruisciVista(p, 100);
@@ -583,10 +591,10 @@ public class MainActivity extends Activity {
         String disp = solido.formula == Fisica.SELLMEIER ? t("dispersione: formula di Sellmeier", "dispersion: Sellmeier formula")
                 : String.format(loc(), t("dispersione di Cauchy B_o = %.4f µm², B_e = %.4f µm²",
                 "Cauchy dispersion B_o = %.4f µm², B_e = %.4f µm²"), solido.bo, solido.be);
-        infoSolido.setText(pedici(t("Uniassico ", "Uniaxial, ") + (positivo ? t("positivo (+): n_e > n_o", "positive (+): n_e > n_o")
+        infoSolido.setText(elenco(t("Uniassico ", "Uniaxial, ") + (positivo ? t("positivo (+): n_e > n_o", "positive (+): n_e > n_o")
                 : t("negativo (−): n_e < n_o", "negative (−): n_e < n_o"))
-                + String.format(loc(), "\nΔn (%.0f nm) = %+.4f · ", lambdaNm, n0[1] - n0[0]) + disp
-                + String.format(loc(), t(" · spessore tipico %s µm", " · typical thickness %s µm"), testoNum(solido.spessoreTipicoUm))));
+                + String.format(loc(), "\nΔn (%.0f nm) = %+.4f\n", lambdaNm, n0[1] - n0[0]) + disp
+                + String.format(loc(), t("\nspessore tipico %s µm", "\ntypical thickness %s µm"), testoNum(solido.spessoreTipicoUm))));
         imposta(solCella);
         double[] r = Fisica.riassuntoEfficace(solCella, solido, 25, lambdaNm);
         String testo;
@@ -642,6 +650,7 @@ public class MainActivity extends Activity {
         risultatoInverso = new TextView(this);
         risultatoInverso.setTextColor(TESTO);
         risultatoInverso.setTextSize(14);
+        risultatoInverso.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
         rp.leftMargin = dp(12);
         riga.addView(risultatoInverso, rp);
@@ -767,7 +776,7 @@ public class MainActivity extends Activity {
         int sceltaInversa = gammaSceltoNm < 0 ? -1 : (int) Math.round(gammaSceltoNm * COLONNE / lambdaNm);
         if (sceltaInversa < 0 || sceltaInversa >= scalaInversa.length) {
             coloreInverso.setBackground(riquadro(Color.TRANSPARENT, 10));
-            risultatoInverso.setText(t("Tocca un colore nella scala.", "Tap a colour in the chart."));
+            risultatoInverso.setText(t("Tocca un colore nella scala.", "Tap a colour in the chart."));  // niente elenco: una riga sola
             tavola.segna(-1, new int[0]);
             return;
         }
@@ -803,7 +812,7 @@ public class MainActivity extends Activity {
             s.append(t(" — per distinguerli conta le frange o usa una lamina.",
                     " — to tell them apart count the fringes or use a plate."));
         }
-        risultatoInverso.setText(s.toString());
+        risultatoInverso.setText(elenco(s.toString()));
     }
 
     private String spessore(double gammaSuDnNm) {
@@ -1631,28 +1640,6 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    // ------------------------------------------------------------------ import / export dei cristalli liquidi
-
-    private void importa() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        avvia(i, APRI_FILE);
-    }
-
-    private void esporta() {
-        if (utente.isEmpty()) {
-            avviso(t("Non ci sono materiali personalizzati da esportare. Aggiungine uno con «＋ Nuovo materiale…».",
-                    "There are no custom materials to export. Add one with “＋ New material…”."));
-            return;
-        }
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/json");
-        i.putExtra(Intent.EXTRA_TITLE, "lcoptics_materials.json");
-        avvia(i, SALVA_FILE);
-    }
-
     private void apriPrivacy() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)));
@@ -1687,41 +1674,6 @@ public class MainActivity extends Activity {
                 }
                 if (campoSpettro != null) campoSpettro.setText(buf.toString("UTF-8"));
                 return;
-            }
-            if (codice == SALVA_FILE) {
-                try (OutputStream o = getContentResolver().openOutputStream(u)) {
-                    o.write(Libreria.json(utente).getBytes(StandardCharsets.UTF_8));
-                }
-                avviso(String.format(loc(), t("Esportati %d materiali.", "Exported %d materials."), utente.size()));
-            } else if (codice == APRI_FILE) {
-                ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                try (InputStream in = getContentResolver().openInputStream(u)) {
-                    byte[] b = new byte[8192];
-                    for (int n; (n = in.read(b)) > 0; ) {
-                        buf.write(b, 0, n);
-                        if (buf.size() > 1 << 20) throw new IllegalArgumentException("file > 1 MB");
-                    }
-                }
-                int[] scartati = new int[1];
-                List<Fisica.Materiale> nuovi = Libreria.leggi(buf.toString("UTF-8"), scartati);
-                String ultimo = null;
-                for (Fisica.Materiale m : nuovi) {
-                    Fisica.Materiale vecchio = null;
-                    for (Fisica.Materiale x : utente) if (x.nome.equalsIgnoreCase(m.nome)) vecchio = x;
-                    if (vecchio != null) utente.set(utente.indexOf(vecchio), m);
-                    else {
-                        while (nomeOccupato(m.nome, null)) m = Libreria.conNome(m, m.nome + " *");
-                        utente.add(m);
-                    }
-                    ultimo = m.nome;
-                }
-                salvaMateriali();
-                riempiMateriali(ultimo != null ? ultimo : materiale.nome);
-                aggiornaTutto();
-                String s = String.format(loc(), t("Importati %d materiali.", "Imported %d materials."), nuovi.size());
-                if (scartati[0] > 0)
-                    s += String.format(loc(), t(" %d voci non valide ignorate.", " %d invalid entries skipped."), scartati[0]);
-                avviso(s);
             }
         } catch (Exception e) {
             avviso(t("Operazione non riuscita: ", "Operation failed: ") + e.getMessage());
@@ -1764,6 +1716,21 @@ public class MainActivity extends Activity {
         double[] u = new double[n];
         java.util.Arrays.fill(u, 1);
         return u;
+    }
+
+    /** Una voce per riga, come elenco puntato (con i pedici di pedici()): righe vuote saltate. */
+    private CharSequence elenco(String s) {
+        android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
+        List<String> righe = new ArrayList<>();
+        for (String r : s.split("\n")) if (!r.trim().isEmpty()) righe.add(r.trim());
+        for (int k = 0; k < righe.size(); k++) {
+            int i = b.length();
+            b.append(pedici(righe.get(k)));
+            if (k < righe.size() - 1) b.append('\n');
+            b.setSpan(new android.text.style.BulletSpan(dp(7), TENUE), i, b.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return b;
     }
 
     /** Testo semplice in cui n_o, n_e, T_NI, T_tot, B_o e B_e diventano con il pedice. */
@@ -1820,8 +1787,6 @@ public class MainActivity extends Activity {
         menu.setContentDescription("Menu");
         menu.setOnClickListener(v -> {
             PopupMenu pm = new PopupMenu(this, v);
-            pm.getMenu().add(0, 3, 0, t("Importa cristalli liquidi…", "Import liquid crystals…"));
-            pm.getMenu().add(0, 4, 1, t("Esporta cristalli liquidi…", "Export liquid crystals…"));
             pm.getMenu().add(0, 5, 2, en ? "Lingua: italiano" : "Language: English");
             pm.getMenu().add(0, 1, 3, t("Guida", "Guide"));
             pm.getMenu().add(0, 2, 4, t("Informazioni", "About"));
@@ -1837,8 +1802,6 @@ public class MainActivity extends Activity {
         switch (item.getItemId()) {
             case 1: dialogo(t("Guida", "Guide"), sub(guida())); break;
             case 2: dialogo(t("Informazioni", "About"), info()); break;
-            case 3: importa(); break;
-            case 4: esporta(); break;
             case 6: apriPrivacy(); break;
             case 5:
                 prefs.edit().putString("lingua", en ? "it" : "en").apply();
@@ -1919,9 +1882,7 @@ public class MainActivity extends Activity {
             + "material you are using. Enter n_o and n_e with the wavelength and temperature at which they were measured "
             + "(data sheet or your measurements) and the clearing point T_NI. The advanced values are the Cauchy "
             + "dispersion coefficients and the Haller exponent β: keep them if you don't know them. "
-            + "Materials are saved on the phone; ✎ on one of yours edits or deletes it.<br><br>"
-            + "With ⋮ › Export / Import liquid crystals you can save them to a file and load them on another phone "
-            + "or in LC Optics Studio for Windows (same format).";
+            + "Materials are saved on the phone; ✎ on one of yours edits or deletes it.";
         return
             "<b>Cella</b><br>Uno strato di cristallo liquido tra due vetri, visto tra due polarizzatori. "
             + "Scegli materiale, temperatura e spessore: il quadrato mostra il colore di interferenza, i numeri danno "
@@ -1994,9 +1955,7 @@ public class MainActivity extends Activity {
             + "dal materiale che stai usando. Inserisci n_o e n_e con la lunghezza d'onda e la temperatura a cui sono "
             + "stati misurati (scheda del fornitore o misure tue) e la temperatura di transizione T_NI. I valori "
             + "avanzati sono i coefficienti di dispersione di Cauchy e l'esponente di Haller β: se non li conosci, "
-            + "lasciali così. I materiali restano salvati nel telefono; ✎ su uno dei tuoi lo modifica o lo elimina.<br><br>"
-            + "Con ⋮ › Esporta / Importa cristalli liquidi li salvi in un file e li carichi su un altro telefono o in "
-            + "LC Optics Studio per Windows (stesso formato).";
+            + "lasciali così. I materiali restano salvati nel telefono; ✎ su uno dei tuoi lo modifica o lo elimina.";
     }
 
     private String info() {

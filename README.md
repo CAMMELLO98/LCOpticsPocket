@@ -22,7 +22,7 @@ The numbers (n_o, n_e, Δn, Γ, order, T) are given at a calculation wavelength 
 
 Materials: 5CB, E7, MBBA, ZLI-1132, a low-Δn mixture, PCH5, E44 and MLC-6241-000 (the last three from the Cauchy fits of Li, Wen, Gauza, Lu and Wu, J. Display Technol. 1, 51, 2005), from −20 to 150 °C. Above the clearing point the material turns isotropic and the birefringence disappears; below the melting point (5CB 22.5 °C, MBBA 21 °C, PCH5 30 °C) the app warns that the material would be crystalline. The preset values are indicative.
 
-**Your own materials**: "＋ New material…" in the list (or ✎ to start from the current one) lets you enter n_o and n_e at the wavelength and temperature where they were measured, the clearing point and, optionally, the melting point, the Cauchy coefficients and the Haller exponent. They are saved on the phone and can be exported and imported as JSON from the ⋮ menu, in the same format as LC Optics Studio for Windows.
+**Your own materials**: "＋ New material…" in the list (or ✎ to start from the current one) lets you enter n_o and n_e at the wavelength and temperature where they were measured, the clearing point and, optionally, the melting point, the Cauchy coefficients and the Haller exponent. They are saved on the phone.
 
 The interface is in English and Italian (it follows the phone language, and can be switched from the ⋮ menu). The app needs no permissions, collects no data and works offline ([privacy policy](https://cammello98.github.io/LCOpticsPocket/privacy.html), also linked from the ⋮ menu and the About window).
 
@@ -42,7 +42,7 @@ The APK is in [Releases](https://github.com/CAMMELLO98/LCOpticsPocket/releases).
 
 ## Building
 
-The app is built without Gradle or Android Studio, with the command-line SDK tools only (`build.sh`, run from Git Bash on Windows): aapt2 → javac → d8 → bundletool, which gives the `.aab` for Google Play and a universal APK from the same bundle. Paths to the JDK, the SDK and the signing key are set at the top of the script. `sh build.sh` (or `sh build.sh base`) builds the app described here. The Google Play editions with the 3D polarizing microscope (the free one with the basic microscope and LC Optics Pocket Pro) are built from code that is not part of this repository. Requirements: JDK 17, Android SDK platform 36 and build-tools 36, bundletool, Python with Pillow (for the launcher icon).
+The app is built without Gradle or Android Studio, with the command-line SDK tools only (`build.sh`, run from Git Bash on Windows): aapt2 → javac → d8 → bundletool, which gives the `.aab` for Google Play and a universal APK from the same bundle. Paths to the JDK, the SDK and the signing key are set at the top of the script. `sh build.sh` (or `sh build.sh base`) builds the app described here. The Google Play edition, with the 3D polarizing microscope (free basic microscope and an optional Premium subscription in the app), is built from code that is not part of this repository. Requirements: JDK 17, Android SDK platform 36 and build-tools 36, bundletool, Python with Pillow (for the launcher icon).
 
 ## Author
 
