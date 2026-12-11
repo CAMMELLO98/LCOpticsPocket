@@ -2009,7 +2009,7 @@ public class MainActivity extends Activity {
                 "Indices with Cauchy dispersion and Haller's law for liquid crystals, Sellmeier formulas for solid "
                 + "crystals, propagation with Jones matrices, colours with the CIE 1931 functions. The preset material "
                 + "values are indicative.") + "<br><br>"
-            + t("Versione per PC: ", "PC version: ") + "github.com/CAMMELLO98/LCOpticsStudio<br><br>"
+            + t("Versione per PC: LC Optics Studio per Windows, sul Microsoft Store", "PC version: LC Optics Studio for Windows, on the Microsoft Store") + "<br><br>"
             + t("L'app non raccoglie dati e non usa internet. ", "The app collects no data and does not use the internet. ")
             + "<a href=\"" + PRIVACY_URL + "\">Privacy policy</a>";
     }
